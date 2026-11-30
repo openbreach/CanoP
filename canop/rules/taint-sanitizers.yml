@@ -1,0 +1,13 @@
+sanitizers:
+  - {id: py.int, name: int, neutralizes: all}
+  - {id: py.float, name: float, neutralizes: all}
+  - {id: py.bool, name: bool, neutralizes: all}
+  - {id: py.uuid, name: uuid.UUID, neutralizes: all}
+  - {id: html.escape, name: html.escape, neutralizes: [xss]}
+  - {id: markupsafe.escape, name: markupsafe.escape, neutralizes: [xss]}
+  - {id: bleach.clean, name: bleach.clean, neutralizes: [xss]}
+  - {id: django.html.escape, name: django.utils.html.escape, neutralizes: [xss]}
+  - {id: shlex.quote, name: shlex.quote, neutralizes: [cmd]}
+  - {id: os.path.basename, name: os.path.basename, neutralizes: [path]}
+  - {id: werkzeug.secure_filename, name: werkzeug.utils.secure_filename, neutralizes: [path]}
+  - {id: ast.literal_eval, name: ast.literal_eval, neutralizes: [code]}
