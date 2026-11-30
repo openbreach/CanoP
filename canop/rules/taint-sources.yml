@@ -1,0 +1,60 @@
+sources:
+  - {id: py.input, kind: call, name: input, label: STDIN, confidence: HIGH}
+  - {id: py.argv, kind: attr, name: sys.argv, label: ARGV, confidence: HIGH, requires_import: [sys]}
+  - {id: py.stdin, kind: attr, name: sys.stdin, label: STDIN, confidence: HIGH, requires_import: [sys]}
+  - {id: py.stdin.read, kind: call, name: sys.stdin.read, label: STDIN, confidence: HIGH, requires_import: [sys]}
+  - {id: py.stdin.readline, kind: call, name: sys.stdin.readline, label: STDIN, confidence: HIGH, requires_import: [sys]}
+  - {id: py.stdin.readlines, kind: call, name: sys.stdin.readlines, label: STDIN, confidence: HIGH, requires_import: [sys]}
+  - {id: flask.request, kind: attr, name: flask.request, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.request.call, kind: call, name: flask.request, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.args, kind: attr, name: flask.request.args, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.args.get, kind: call, name: flask.request.args.get, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.args.getlist, kind: call, name: flask.request.args.getlist, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.form, kind: attr, name: flask.request.form, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.form.get, kind: call, name: flask.request.form.get, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.form.getlist, kind: call, name: flask.request.form.getlist, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.values, kind: attr, name: flask.request.values, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.values.get, kind: call, name: flask.request.values.get, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.values.getlist, kind: call, name: flask.request.values.getlist, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.json, kind: attr, name: flask.request.json, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.get_json, kind: call, name: flask.request.get_json, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.data, kind: attr, name: flask.request.data, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.files, kind: attr, name: flask.request.files, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.files.get, kind: call, name: flask.request.files.get, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.files.getlist, kind: call, name: flask.request.files.getlist, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.cookies, kind: attr, name: flask.request.cookies, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.cookies.get, kind: call, name: flask.request.cookies.get, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.headers, kind: attr, name: flask.request.headers, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.headers.get, kind: call, name: flask.request.headers.get, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: django.request, kind: attr, name: django.request, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.request.call, kind: call, name: django.request, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.get, kind: attr, name: request.GET, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.get.get, kind: call, name: request.GET.get, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.post, kind: attr, name: request.POST, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.post.get, kind: call, name: request.POST.get, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.body, kind: attr, name: request.body, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.cookies, kind: attr, name: request.COOKIES, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.cookies.get, kind: call, name: request.COOKIES.get, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.meta, kind: attr, name: request.META, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.meta.get, kind: call, name: request.META.get, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.files, kind: attr, name: request.FILES, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: django.files.get, kind: call, name: request.FILES.get, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  - {id: py.environ, kind: attr, name: os.environ, label: ENVIRONMENT, confidence: LOW, modes: [deep], requires_import: [os]}
+  - {id: py.getenv, kind: call, name: os.getenv, label: ENVIRONMENT, confidence: LOW, modes: [deep], requires_import: [os]}
+  - {id: http.requests.get, kind: call, name: requests.get, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [requests]}
+  - {id: http.requests.post, kind: call, name: requests.post, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [requests]}
+  - {id: http.requests.put, kind: call, name: requests.put, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [requests]}
+  - {id: http.requests.patch, kind: call, name: requests.patch, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [requests]}
+  - {id: http.requests.delete, kind: call, name: requests.delete, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [requests]}
+  - {id: http.requests.head, kind: call, name: requests.head, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [requests]}
+  - {id: http.requests.options, kind: call, name: requests.options, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [requests]}
+  - {id: http.requests.request, kind: call, name: requests.request, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [requests]}
+  - {id: http.httpx.get, kind: call, name: httpx.get, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
+  - {id: http.httpx.post, kind: call, name: httpx.post, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
+  - {id: http.httpx.put, kind: call, name: httpx.put, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
+  - {id: http.httpx.patch, kind: call, name: httpx.patch, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
+  - {id: http.httpx.delete, kind: call, name: httpx.delete, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
+  - {id: http.httpx.head, kind: call, name: httpx.head, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
+  - {id: http.httpx.options, kind: call, name: httpx.options, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
+  - {id: http.httpx.request, kind: call, name: httpx.request, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
+  - {id: http.urllib.urlopen, kind: call, name: urllib.request.urlopen, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [urllib.request]}

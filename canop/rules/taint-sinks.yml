@@ -1,0 +1,56 @@
+sinks:
+  - {id: py.eval, name: eval, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}
+  - {id: py.exec, name: exec, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}
+  - {id: py.compile, name: compile, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}
+  - {id: py.system, name: os.system, arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [os]}
+  - {id: py.popen, name: os.popen, arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [os]}
+  - {id: py.subprocess.run, name: "*.run", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.subprocess.call, name: "*.call", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.subprocess.check_call, name: "*.check_call", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.subprocess.check_output, name: "*.check_output", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.subprocess.popen, name: "*.Popen", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.sql.execute, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg2, pymysql, MySQLdb, sqlalchemy, django.db]}
+  - {id: py.sql.executemany, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg2, pymysql, MySQLdb, sqlalchemy, django.db]}
+  - {id: py.open, name: open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22}
+  - {id: py.builtins.open, name: builtins.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [builtins]}
+  - {id: py.io.open, name: io.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [io]}
+  - {id: flask.send_file, name: flask.send_file, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [flask]}
+  - {id: flask.send_from_directory, name: flask.send_from_directory, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [flask]}
+  - {id: werkzeug.send_file, name: werkzeug.utils.send_file, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [werkzeug.utils]}
+  - {id: werkzeug.send_from_directory, name: werkzeug.utils.send_from_directory, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [werkzeug.utils]}
+  - {id: py.shutil.copy, name: shutil.copy, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copy2, name: shutil.copy2, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copyfile, name: shutil.copyfile, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copytree, name: shutil.copytree, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copymode, name: shutil.copymode, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copystat, name: shutil.copystat, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.move, name: shutil.move, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.rmtree, name: shutil.rmtree, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.make_archive, name: shutil.make_archive, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.unpack_archive, name: shutil.unpack_archive, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.requests.get, name: "*.get", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.post, name: "*.post", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.put, name: "*.put", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.patch, name: "*.patch", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.delete, name: "*.delete", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.head, name: "*.head", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.options, name: "*.options", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.request, name: "*.request", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.httpx.get, name: "*.get", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.post, name: "*.post", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.put, name: "*.put", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.patch, name: "*.patch", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.delete, name: "*.delete", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.head, name: "*.head", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.options, name: "*.options", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.request, name: "*.request", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.urlopen, name: urllib.request.urlopen, arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [urllib.request]}
+  - {id: flask.render_template_string, name: flask.render_template_string, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask]}
+  - {id: markupsafe.markup, name: markupsafe.Markup, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [markupsafe]}
+  - {id: django.mark_safe, name: django.utils.safestring.mark_safe, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [django.utils.safestring]}
+  - {id: py.pickle, name: pickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
+  - {id: py.marshal, name: marshal.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [marshal]}
+  - {id: py.yaml.load, name: yaml.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml], condition: unsafe_loader}
+  - {id: py.jsonpickle, name: jsonpickle.decode, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [jsonpickle]}
+  - {id: flask.redirect, name: flask.redirect, arg: 0, kind: redirect, severity: MEDIUM, cwe: CWE-601, requires_import: [flask]}
+  - {id: django.redirect, name: django.shortcuts.redirect, arg: 0, kind: redirect, severity: MEDIUM, cwe: CWE-601, requires_import: [django.shortcuts]}
