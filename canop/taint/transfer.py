@@ -31,10 +31,12 @@ class TransferContext:
     def from_module(
         cls, module: ast.Module, scope: Optional[ast.AST] = None,
         specs: Optional[TaintSpecs] = None,
+        import_map: Optional[ImportMap] = None,
     ) -> "TransferContext":
         from pathlib import Path
 
-        import_map = ImportMap.build(module)
+        if import_map is None:
+            import_map = ImportMap.build(module)
         params: Set[str] = set()
         if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             args = scope.args
@@ -50,10 +52,9 @@ class TransferContext:
                 params.add(args.vararg.arg)
             if args.kwarg is not None:
                 params.add(args.kwarg.arg)
-        import_map.params.update(params)
         if specs is None:
             specs = TaintSpecs.load(Path(__file__).parents[1] / "rules")
-        return cls(specs, import_map.imports, import_map.aliases, params)
+        return cls(specs, set(import_map.imports), dict(import_map.aliases), params)
 
     def resolve(self, dotted: str) -> str:
         root, separator, suffix = dotted.partition(".")

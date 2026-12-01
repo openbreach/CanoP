@@ -395,6 +395,7 @@ def run_scan(
     changed_only: bool = False,
     on_file: callable = None,
     taint_mode: str = "balanced",
+    taint_engine: str = "legacy",
 ) -> dict:
     """
     Scan the directory tree at `path` for security vulnerabilities.
@@ -409,7 +410,11 @@ def run_scan(
         path: Directory to scan.
         changed_only: If True, only scan files changed in git.
         on_file: Optional callback(file_path) called for each file scanned (for progress).
+        taint_engine: Python taint engine: legacy, v2, or both.
     """
+    if taint_engine not in {"legacy", "v2", "both"}:
+        raise ValueError("taint_engine must be legacy, v2, or both")
+
     t0 = time.perf_counter()
     path_obj = Path(path).resolve()
 
@@ -467,13 +472,41 @@ def run_scan(
 
     # ── Phase 2: Python taint analysis (balanced/deep) ───────────────────
     if taint_mode in {"balanced", "deep"}:
+        legacy_findings = []
         try:
-            from canop.python_taint import PythonTaintAnalyzer
+            if taint_engine in {"legacy", "both"}:
+                from canop.python_taint import PythonTaintAnalyzer
 
-            taint_findings = PythonTaintAnalyzer().analyze_files(
-                path_obj,
-                changed_files=changed_files,
-            )
+                legacy_findings = PythonTaintAnalyzer().analyze_files(
+                    path_obj,
+                    changed_files=changed_files,
+                )
+            v2_findings = []
+            if taint_engine in {"v2", "both"}:
+                from canop.taint.engine import TaintEngine
+
+                v2_findings = TaintEngine(taint_mode).analyze_files(
+                    path_obj,
+                    changed_files=changed_files,
+                )
+
+            if taint_engine == "both":
+                merged = {
+                    (item["rule_id"], item["path"], item["line"]): item
+                    for item in legacy_findings
+                }
+                merged.update(
+                    {
+                        (item["rule_id"], item["path"], item["line"]): item
+                        for item in v2_findings
+                    }
+                )
+                taint_findings = list(merged.values())
+            elif taint_engine == "v2":
+                taint_findings = v2_findings
+            else:
+                taint_findings = legacy_findings
+
             for taint_finding in taint_findings:
                 taint_finding["taint_mode"] = taint_mode
                 findings.append(Finding(
@@ -491,11 +524,20 @@ def run_scan(
                     source=taint_finding["source"],
                     sink=taint_finding["sink"],
                     trace=taint_finding["trace"],
-                    engine="taint",
+                    engine=taint_finding["engine"],
                     taint_mode=taint_mode,
                 ))
             if taint_findings:
-                engine_used = "semgrep+taint" if engine_used == "semgrep+ast" else "taint"
+                suffix = {
+                    "legacy": "taint",
+                    "v2": "taint-v2",
+                    "both": "taint+taint-v2",
+                }[taint_engine]
+                engine_used = (
+                    f"semgrep+{suffix}"
+                    if engine_used == "semgrep+ast"
+                    else suffix
+                )
         except (OSError, RuntimeError, ValueError, SyntaxError) as exc:
             logger.warning("Python taint analysis failed: %s", exc)
 
