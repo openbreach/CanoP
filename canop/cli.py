@@ -34,6 +34,11 @@ def cli(ctx):
       fast      Disable taint analysis
       balanced  Run Python taint analysis (default)
       deep      Run the extended Python taint analysis
+
+    Taint engines:
+      legacy    Use the established Python taint analyzer (default)
+      v2        Use the beta CFG-based analyzer
+      both      Run both analyzers and prefer v2 traces for duplicates
     """
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
@@ -59,10 +64,22 @@ def cli(ctx):
     metavar='MODE',
     help='Taint analysis mode: fast, balanced, or deep',
 )
-def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show_all, limit, taint_mode):
+@click.option(
+    '--taint-engine',
+    type=click.Choice(['legacy', 'v2', 'both'], case_sensitive=False),
+    default='legacy',
+    envvar='CANOP_TAINT_ENGINE',
+    show_default=True,
+    show_choices=True,
+    metavar='ENGINE',
+    help='Python taint engine: legacy, v2 (beta), or both',
+)
+def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show_all, limit, taint_mode, taint_engine):
     """Scan a directory for security vulnerabilities"""
     
     try:
+        if taint_engine in {"v2", "both"} and taint_mode != "fast":
+            console.print("[yellow]taint engine v2 (beta)[/yellow]")
         
         if changed:
             console.print(f"\n[bold cyan]> Scanning changed files in [white]{os.path.abspath(path)}[/white]...[/bold cyan]\n")
@@ -84,6 +101,7 @@ def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show
                 changed_only=changed,
                 on_file=on_file,
                 taint_mode=taint_mode,
+                taint_engine=taint_engine,
             )
 
         findings = results['findings']
