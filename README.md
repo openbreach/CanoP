@@ -65,6 +65,8 @@ Taint mode is controlled by `--taint-mode`: `fast` disables taint analysis, `bal
 
 V2 analyzes Python only and tracks explicit flows within a single function. It does not track implicit flows or data across functions or files. It reports only modeled sources and sinks, so **no findings does not mean the code is secure**.
 
+V2 findings include bounded source-to-sink traces in terminal output and JSON. SARIF exports include `codeFlows` locations for GitHub code scanning.
+
 ## CI and Reports
 
 ```bash

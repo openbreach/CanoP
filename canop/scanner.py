@@ -736,7 +736,7 @@ def export_sarif(scan_result: dict) -> dict:
 
         level_map = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning", "LOW": "note", "INFO": "note"}
 
-        results.append({
+        result = {
             "ruleId": rid,
             "level": level_map.get(f["severity"], "warning"),
             "message": {"text": f["message"]},
@@ -754,7 +754,26 @@ def export_sarif(scan_result: dict) -> dict:
                     "region": {"startLine": f["line"], "startColumn": f["col"]},
                 }
             }],
-        })
+        }
+        if f.get("engine") == "taint-v2" and f.get("trace"):
+            thread_locations = []
+            for step in f["trace"]:
+                location = {"message": {"text": step["description"]}}
+                if step["line"] > 0:
+                    region = {"startLine": step["line"]}
+                    if step.get("col", 0) > 0:
+                        region["startColumn"] = step["col"]
+                    location["physicalLocation"] = {
+                        "artifactLocation": {"uri": f["path"]},
+                        "region": region,
+                    }
+                thread_locations.append(
+                    {"location": location}
+                )
+            result["codeFlows"] = [
+                {"threadFlows": [{"locations": thread_locations}]}
+            ]
+        results.append(result)
 
     return {
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",

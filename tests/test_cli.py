@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from click import unstyle
 from click.testing import CliRunner
 
 from canop.cli import cli
@@ -81,7 +82,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.exit_code, 0, result.output)
             report = json.loads(output.read_text(encoding="utf-8"))
 
-        self.assertEqual(result.output.count("taint engine v2 (beta)"), 1)
+        self.assertEqual(unstyle(result.output).count("taint engine v2 (beta)"), 1)
         self.assertEqual(
             [finding["engine"] for finding in report["findings"]
              if finding["rule_id"] == "CANOP-TAINT-CODE-INJECTION"],
@@ -177,7 +178,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.exit_code, 0, result.output)
             report = json.loads(output.read_text(encoding="utf-8"))
 
-        self.assertNotIn("taint engine v2 (beta)", result.output)
+        self.assertNotIn("taint engine v2 (beta)", unstyle(result.output))
         self.assertFalse(
             any(finding["engine"] == "taint-v2" for finding in report["findings"])
         )

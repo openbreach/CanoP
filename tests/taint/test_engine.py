@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from click import unstyle
 from click.testing import CliRunner
 
 from canop.cli import cli
@@ -70,7 +71,147 @@ class TaintEngineTests(unittest.TestCase):
         self.assertEqual(finding["sink"], {"kind": "os.system", "line": 3})
         self.assertEqual(finding["trace"][0]["kind"], "source")
         self.assertEqual(finding["trace"][-1]["kind"], "sink")
+        self.assertTrue(
+            all(
+                {"kind", "description", "line", "variable"}.issubset(step)
+                for step in finding["trace"]
+            )
+        )
         self.assertEqual(finding["col"], 1)
+
+    def test_reports_shortest_trace_and_all_source_labels(self):
+        source = (
+            "import os, sys\n"
+            "value = input()\n"
+            "os.system(value + sys.argv[1])\n"
+        )
+
+        findings = self.analyze(source)
+
+        self.assertEqual(len(findings), 1)
+        finding = findings[0]
+        self.assertIn("2 taint labels", finding["message"])
+        self.assertEqual(finding["trace"][0]["variable"], "ARGV")
+        self.assertEqual(finding["trace"][0]["line"], 3)
+        self.assertEqual(
+            finding["trace"][0]["col"],
+            source.splitlines()[2].index("sys.argv") + 1,
+        )
+
+    def test_multiple_hits_with_same_label_report_a_single_label(self):
+        findings = self.analyze(
+            "import os\nos.system(input() + input())\n"
+        )
+
+        self.assertEqual(len(findings), 1)
+        finding = findings[0]
+        self.assertIn("1 taint label", finding["message"])
+
+    def test_sanitizer_for_other_sink_kind_is_reported_in_trace_and_message(self):
+        finding = self.analyze(
+            "import html\nimport sqlite3\n"
+            "def run(cursor):\n"
+            "    cursor.execute(html.escape(input()))\n"
+        )[0]
+
+        sanitizer = next(
+            step for step in finding["trace"] if step["kind"] == "sanitizer"
+        )
+        self.assertIn("xss", sanitizer["description"])
+        self.assertIn("sql", sanitizer["description"])
+        self.assertIn("escaped for xss", finding["message"].lower())
+
+    def test_trace_includes_loop_and_unpack_bindings(self):
+        loop_finding = self.analyze(
+            "import os\n"
+            "def run():\n"
+            "    values = [input()]\n"
+            "    for command in values:\n"
+            "        os.system(command)\n"
+        )[0]
+        unpack_finding = self.analyze(
+            "import os\n"
+            "def run():\n"
+            "    command, other = input().split()\n"
+            "    os.system(command)\n"
+        )[0]
+
+        self.assertIn(
+            "for iteration",
+            [step["note"] for step in loop_finding["trace"]],
+        )
+        self.assertIn(
+            "unpack",
+            [step["note"] for step in unpack_finding["trace"]],
+        )
+
+    def test_cli_renders_source_to_sink_trace_with_snippets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "app.py").write_text(
+                "import os\nvalue = input()\nos.system(value)\n",
+                encoding="utf-8",
+            )
+            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
+                result = CliRunner().invoke(
+                    cli,
+                    ["scan", str(root), "--taint-engine", "v2"],
+                )
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Trace #1: source -> sink", result.output)
+        self.assertIn("value = input()", result.output)
+        self.assertIn("os.system(value)", result.output)
+
+    def test_cli_trace_block_is_limited_to_twelve_lines(self):
+        source = "\n".join(
+            [
+                "import os",
+                "value = input()",
+                *("value = value + 'x'" for _ in range(12)),
+                "os.system(value)",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "app.py").write_text(source, encoding="utf-8")
+            sarif_path = root / "trace.sarif"
+            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
+                result = CliRunner().invoke(
+                    cli,
+                    [
+                        "scan",
+                        str(root),
+                        "--taint-engine",
+                        "v2",
+                        "--sarif",
+                        str(sarif_path),
+                    ],
+                )
+            sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        lines = result.output.splitlines()
+        start = next(index for index, line in enumerate(lines) if "Trace #1:" in line)
+        end = next(
+            (index for index in range(start, len(lines)) if not lines[index].strip()),
+            len(lines),
+        )
+        self.assertLessEqual(end - start, 12)
+        taint_result = next(
+            item
+            for item in sarif["runs"][0]["results"]
+            if item.get("codeFlows")
+        )
+        flow_locations = taint_result["codeFlows"][0]["threadFlows"][0]["locations"]
+        self.assertEqual(len(flow_locations), 12)
+        self.assertTrue(
+            all(
+                location["location"]["physicalLocation"]["region"]["startLine"]
+                >= 1
+                for location in flow_locations
+            )
+        )
 
     def test_modes_and_low_confidence_sources(self):
         source = (
@@ -295,7 +436,7 @@ class TaintEngineTests(unittest.TestCase):
             report = json.loads(json_path.read_text(encoding="utf-8"))
             sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(result.output.count("taint engine v2 (beta)"), 1)
+        self.assertEqual(unstyle(result.output).count("taint engine v2 (beta)"), 1)
         self.assertIn("findings", report)
         self.assertIn("severity_counts", report)
         v2_findings = [
@@ -324,6 +465,15 @@ class TaintEngineTests(unittest.TestCase):
             self.assertTrue(required_keys.issubset(finding))
             self.assertEqual(finding["engine"], "taint-v2")
             self.assertIsInstance(finding["trace"], list)
+            self.assertGreaterEqual(len(finding["trace"]), 2)
+            self.assertEqual(finding["trace"][0]["kind"], "source")
+            self.assertEqual(finding["trace"][-1]["kind"], "sink")
+            self.assertTrue(
+                all(
+                    {"kind", "description", "line", "variable"}.issubset(step)
+                    for step in finding["trace"]
+                )
+            )
             self.assertIn(finding["path"], {
                 f"vuln_{index:02}.py" for index in range(30)
             })
@@ -352,6 +502,20 @@ class TaintEngineTests(unittest.TestCase):
             ),
             30,
         )
+        first_flow = next(
+            item
+            for item in sarif_results
+            if item["properties"]["engine"] == "taint-v2"
+        )["codeFlows"][0]["threadFlows"][0]["locations"]
+        self.assertEqual(first_flow[0]["location"]["message"]["text"], "Source: STDIN")
+        self.assertEqual(first_flow[-1]["location"]["message"]["text"], "Sink: eval")
+        self.assertTrue(
+            all(
+                "physicalLocation" in thread_location["location"]
+                for thread_location in first_flow
+            )
+        )
+
 
     def test_cli_fail_on_high_uses_v2_findings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -369,7 +533,10 @@ class TaintEngineTests(unittest.TestCase):
                 )
 
         self.assertEqual(result.exit_code, 1, result.output)
-        self.assertIn("found HIGH finding (--fail-on HIGH)", result.output)
+        self.assertIn(
+            "found HIGH finding (--fail-on HIGH)",
+            unstyle(result.output),
+        )
 
 
 if __name__ == "__main__":

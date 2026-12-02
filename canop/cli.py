@@ -198,6 +198,32 @@ def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show
             if not show_all and len(findings) > limit:
                 console.print(f"[dim]  ... and {len(findings) - limit} more findings[/dim]\n")
 
+            for index, finding in enumerate(findings, 1):
+                if finding.get('engine') != 'taint-v2' or not finding.get('trace'):
+                    continue
+                for step_index, step in enumerate(finding['trace']):
+                    prefix = (
+                        f"Trace #{index}: source -> sink | "
+                        if step_index == 0
+                        else "  "
+                    )
+                    location = (
+                        finding['path']
+                        + (f":{step['line']}" if step['line'] > 0 else "")
+                        + (f":{step['col']}" if step.get('col') else "")
+                    )
+                    content = (
+                        f"{prefix}{step['kind']} {step.get('variable', '')} "
+                        f"at {location}"
+                    )
+                    if step.get('snippet'):
+                        content += f" | {step['snippet']}"
+                    if step['kind'] in {'sanitizer', 'summary'}:
+                        content += f" ({step['description']})"
+                    if len(content) >= console.width:
+                        content = content[: console.width - 4] + "..."
+                    console.print(Text(content, no_wrap=True))
+
             # Show fix hints for ALL findings (deduplicated by rule)
             if findings:
                 console.print("\n[bold yellow]Fix Recommendations:[/bold yellow]")

@@ -11,6 +11,7 @@ from .python_models import ImportMap
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
 from .transfer import RawFinding, TransferContext, _node_name, collect_findings, transfer_node
+from .trace import TraceStep, build_trace
 
 
 logger = logging.getLogger("canop.taint.engine")
@@ -219,7 +220,19 @@ class TaintEngine:
         rel_path: str,
         lines: List[str],
     ) -> dict:
-        item = finding.hits[0]
+        item = min(
+            finding.hits,
+            key=lambda hit: (
+                len(hit.trace),
+                tuple(
+                    (hop.line, hop.col, hop.var, hop.note)
+                    for hop in hit.trace
+                ),
+                hit.label,
+                hit.origin.line,
+                hit.origin.col,
+            ),
+        )
         line = getattr(finding.node, "lineno", 1)
         col = getattr(finding.node, "col_offset", 0) + 1
         dotted = _node_name(finding.node.func) or finding.spec.name
@@ -236,21 +249,32 @@ class TaintEngine:
             key=lambda value: confidence_rank[value],
             default="MEDIUM",
         )
-        trace = []
-        for hop in finding.trace:
-            if hop.note == "source":
-                continue
-            if hop.note == "sink":
-                trace.append({"kind": "sink", "name": sink_name, "line": hop.line})
-            else:
-                trace.append(
-                    {
-                        "kind": "propagation",
-                        "name": hop.var,
-                        "line": hop.line,
-                        "note": hop.note,
-                    }
-                )
+        trace = build_trace(
+            item,
+            {
+                "kind": finding.spec.kind,
+                "name": sink_name,
+                "line": line,
+                "col": col,
+            },
+            lines,
+        )
+        serialized_trace = [
+            self._trace_step(step, lines) for step in trace.steps
+        ]
+        label_count = len({hit.label for hit in finding.hits})
+        message = (
+            f"Attacker-controlled data reaches a dangerous "
+            f"{finding.spec.kind} sink."
+        )
+        if len(finding.hits) > 1:
+            label_word = "label" if label_count == 1 else "labels"
+            message += f" ({label_count} taint {label_word}.)"
+        if trace.neutralized_but_insufficient:
+            message += (
+                f" Escaped for {', '.join(trace.neutralized_but_insufficient)}"
+                f" but not for {finding.spec.kind}."
+            )
         snippet = "\n".join(lines[max(0, line - 2) : min(len(lines), line + 1)])
         return {
             "rule_id": rule_id,
@@ -260,23 +284,45 @@ class TaintEngine:
             "severity": finding.spec.severity,
             "confidence": confidence,
             "category": _CATEGORY_BY_KIND[finding.spec.kind],
-            "message": f"Attacker-controlled data reaches a dangerous {finding.spec.kind} sink.",
+            "message": message,
             "snippet": snippet,
             "cwe": finding.spec.cwe,
             "fix_hint": _FIX_HINT_BY_KIND[finding.spec.kind],
             "source": {"kind": item.label, "line": item.origin.line},
             "sink": {"kind": sink_name, "line": line},
-            "trace": [
-                {
-                    "kind": "source",
-                    "origin": item.label,
-                    "line": item.origin.line,
-                },
-                *trace,
-            ],
+            "trace": serialized_trace,
             "engine": "taint-v2",
             "taint_mode": self.taint_mode,
         }
+
+    @staticmethod
+    def _trace_step(step: TraceStep, lines: List[str]) -> dict:
+        descriptions = {
+            "source": step.note,
+            "sink": step.note,
+            "sanitizer": f"Sanitizer: {step.note}",
+            "summary": f"Summary: {step.note}",
+            "propagation": (
+                step.note
+                if step.note.startswith("…")
+                else f"Propagated via {step.note} to {step.var}"
+            ),
+        }
+        serialized = {
+            "kind": step.kind,
+            "description": descriptions[step.kind],
+            "line": step.line,
+            "variable": step.var,
+            "col": step.col,
+            "note": step.note,
+        }
+        if step.kind == "source":
+            serialized["origin"] = step.var
+        elif step.var:
+            serialized["name"] = step.var
+        if 1 <= step.line <= len(lines):
+            serialized["snippet"] = lines[step.line - 1].strip()
+        return serialized
 
     @staticmethod
     def _normalize_path(path: str) -> str:

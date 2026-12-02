@@ -17,6 +17,7 @@ class Hop:
     line: int
     var: str
     note: str
+    col: int = 0
 
 
 @dataclass(frozen=True)
