@@ -98,7 +98,7 @@ def _source_taint(spec, node: ast.AST) -> Taint:
         spec.label,
         Origin(spec.label, spec.kind, line, col),
         frozenset(),
-        (Hop(line, spec.label, "source"),),
+        (Hop(line, spec.label, "source", col + 1),),
     )
     return frozenset({item})
 
@@ -110,7 +110,12 @@ def _record_hop(
         return CLEAN
     return extend_trace(
         taint,
-        Hop(getattr(node, "lineno", 0), variable, note),
+        Hop(
+            getattr(node, "lineno", 0),
+            variable,
+            note,
+            getattr(node, "col_offset", -1) + 1,
+        ),
     )
 
 
@@ -208,7 +213,11 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
                 result = join(result, eval_expr(argument, env, ctx))
             return _record_hop(result, expr, dotted, "call propagation")
 
-        return _join_expressions(_call_arguments(expr), env, ctx, expr)
+        expressions = []
+        if isinstance(expr.func, ast.Attribute):
+            expressions.append(expr.func.value)
+        expressions.extend(_call_arguments(expr))
+        return _join_expressions(expressions, env, ctx, expr)
     if isinstance(expr, ast.Lambda):
         return CLEAN
     if isinstance(expr, ast.NamedExpr):
@@ -273,8 +282,9 @@ def _bind_target(
     if isinstance(target, ast.Name):
         env[target.id] = _record_hop(value, node, target.id, note)
     elif isinstance(target, (ast.Tuple, ast.List)):
+        child_note = "unpack" if note == "assignment" else note
         for child in target.elts:
-            _bind_target(child, value, env, node, note)
+            _bind_target(child, value, env, node, child_note)
     elif isinstance(target, (ast.Attribute, ast.Subscript)):
         base = target.value
         while isinstance(base, (ast.Attribute, ast.Subscript)):
@@ -415,7 +425,7 @@ def _selected_arguments(spec: SinkSpec, call: ast.Call) -> Sequence[ast.expr]:
 
 def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
     """Replay solved block states once and collect deterministic sink findings."""
-    findings: Dict[Tuple[str, int, int, int], RawFinding] = {}
+    findings: Dict[Tuple[str, int, int], RawFinding] = {}
     for block_id in sorted(cfg.blocks):
         env = dict(entry_envs.get(block_id, {}))
         for node in cfg.blocks[block_id].nodes:
@@ -439,22 +449,41 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
                 line = getattr(call, "lineno", 0)
                 col = getattr(call, "col_offset", 0)
                 for item in hits:
-                    key = (spec.id, line, col, item.origin.line)
+                    key = (spec.id, line, col)
+                    trace = item.trace + (
+                        Hop(line, dotted, "sink", col + 1),
+                    )
                     previous = findings.get(key)
                     if previous is None:
-                        trace = item.trace + (
-                            Hop(line, dotted, "sink"),
-                        )
                         findings[key] = RawFinding(
                             spec.id, spec, call, (item,), trace
                         )
-                    elif item not in previous.hits:
+                    else:
+                        matched_index = next(
+                            (
+                                index
+                                for index, previous_item in enumerate(previous.hits)
+                                if previous_item == item
+                            ),
+                            None,
+                        )
+                        updated_hits = list(previous.hits)
+                        if matched_index is None:
+                            updated_hits.append(item)
+                        elif _trace_key(item.trace) < _trace_key(
+                            updated_hits[matched_index].trace
+                        ):
+                            updated_hits[matched_index] = item
+                        if _trace_key(trace) < _trace_key(previous.trace):
+                            selected_trace = trace
+                        else:
+                            selected_trace = previous.trace
                         findings[key] = RawFinding(
                             previous.rule_id,
                             previous.spec,
                             previous.node,
-                            previous.hits + (item,),
-                            previous.trace,
+                            tuple(updated_hits),
+                            selected_trace,
                         )
             transfer_node(node, env, ctx)
     return sorted(
@@ -465,4 +494,13 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
             finding.rule_id,
             min(item.origin.line for item in finding.hits),
         ),
+    )
+
+
+def _trace_key(
+    trace: Tuple[Hop, ...],
+) -> Tuple[int, Tuple[Tuple[int, int, str, str], ...]]:
+    return (
+        len(trace),
+        tuple((hop.line, hop.col, hop.var, hop.note) for hop in trace),
     )
