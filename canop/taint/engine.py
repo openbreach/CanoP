@@ -7,6 +7,7 @@ import time
 from typing import List, Optional, Set
 
 from .cfg import CFGBuilder
+from .guards import refine_edge
 from .python_models import ImportMap
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
@@ -193,6 +194,7 @@ class TaintEngine:
             entry_envs = Solver(
                 cfg,
                 lambda node, env: transfer_node(node, env, context),
+                refine_edge=lambda edge, env: refine_edge(edge, env, context),
                 deadline_s=remaining,
             ).solve()
             findings = [
@@ -249,6 +251,14 @@ class TaintEngine:
             key=lambda value: confidence_rank[value],
             default="MEDIUM",
         )
+        if any(
+            hit.unknown_guard
+            or any(hop.note.startswith("checked by ") for hop in hit.trace)
+            for hit in finding.hits
+        ):
+            confidence = {"HIGH": "MEDIUM", "MEDIUM": "LOW", "LOW": "LOW"}[
+                confidence
+            ]
         trace = build_trace(
             item,
             {

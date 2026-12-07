@@ -26,6 +26,7 @@ class Item:
     origin: Origin
     neutralized: FrozenSet[str]
     trace: Tuple[Hop, ...] = field(default=(), compare=False)
+    unknown_guard: bool = False
 
 
 Taint = FrozenSet[Item]
@@ -46,7 +47,13 @@ def neutralize(t: Taint, kinds: Union[FrozenSet[str], str]) -> Taint:
         normalized = frozenset(kinds)
 
     return frozenset(
-        Item(item.label, item.origin, item.neutralized | normalized, item.trace)
+        Item(
+            item.label,
+            item.origin,
+            item.neutralized | normalized,
+            item.trace,
+            item.unknown_guard,
+        )
         for item in t
     )
 
@@ -76,7 +83,15 @@ def extend_trace(t: Taint, hop: Hop) -> Taint:
         trace = item.trace + (hop,)
         if len(trace) > 16:
             trace = trace[:3] + trace[-12:]
-        extended.append(Item(item.label, item.origin, item.neutralized, trace))
+        extended.append(
+            Item(
+                item.label,
+                item.origin,
+                item.neutralized,
+                trace,
+                item.unknown_guard or hop.note.startswith("checked by "),
+            )
+        )
     return frozenset(extended)
 
 
