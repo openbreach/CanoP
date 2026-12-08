@@ -43,6 +43,25 @@ class CliTests(unittest.TestCase):
         self.assertIn("v2", result.output)
         self.assertIn("both", result.output)
 
+    def test_verbose_prints_framework_handler_count(self):
+        runner = CliRunner()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "app.py").write_text(
+                "from fastapi import FastAPI\napp = FastAPI()\n"
+                "@app.get('/item')\ndef item(value: str):\n"
+                "    eval(value)\n",
+                encoding="utf-8",
+            )
+            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
+                result = runner.invoke(
+                    cli,
+                    ["scan", str(root), "--taint-engine", "v2", "--verbose"],
+                )
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Framework handlers detected: 1", result.output)
+
     def test_taint_mode_requires_a_listed_mode(self):
         result = CliRunner().invoke(cli, ["scan", ".", "--taint-mode"])
 

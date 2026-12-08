@@ -8,7 +8,7 @@ from typing import List, Optional, Set
 
 from .cfg import CFGBuilder
 from .guards import refine_edge
-from .python_models import ImportMap
+from .python_models import ImportMap, detect_framework_handler, init_handler_env
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
 from .transfer import RawFinding, TransferContext, _node_name, collect_findings, transfer_node
@@ -69,6 +69,7 @@ class TaintEngine:
                 f"{taint_mode!r}; expected fast, balanced, or deep"
             )
         self.taint_mode = taint_mode
+        self.framework_handler_count = 0
         self.specs = (
             None
             if taint_mode == "fast"
@@ -84,6 +85,7 @@ class TaintEngine:
         if self.taint_mode == "fast":
             return []
 
+        self.framework_handler_count = 0
         root = Path(root).resolve()
         from canop.scanner import _is_ignored, _load_ignore_patterns
 
@@ -184,8 +186,15 @@ class TaintEngine:
                 scope if isinstance(scope, ast.AST) else None,
                 self.specs,
                 import_map=import_map,
+                taint_mode=self.taint_mode,
             )
             cfg = CFGBuilder().build(scope)
+            init_env = {}
+            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                init_env = init_handler_env(scope, module)
+                _, _, detected = detect_framework_handler(scope, module)
+                if detected:
+                    self.framework_handler_count += 1
             remaining = _MAX_ANALYSIS_SECONDS - (time.monotonic() - started)
             if remaining <= 0:
                 raise AnalysisBudgetExceeded(
@@ -195,6 +204,7 @@ class TaintEngine:
                 cfg,
                 lambda node, env: transfer_node(node, env, context),
                 refine_edge=lambda edge, env: refine_edge(edge, env, context),
+                init_env=init_env,
                 deadline_s=remaining,
             ).solve()
             findings = [

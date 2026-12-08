@@ -16,7 +16,7 @@ from .lattice import (
     join,
     neutralize,
 )
-from .python_models import ImportMap
+from .python_models import ImportMap, is_clean_context_call
 from .specs import SinkSpec, TaintSpecs
 
 _NOT_CONSTANT = object()
@@ -31,12 +31,15 @@ class TransferContext:
     module_constants: Set[str]
     shadowed_names: Set[str]
     local_names: Set[str]
+    taint_mode: str = "balanced"
+    module: Optional[ast.Module] = None
 
     @classmethod
     def from_module(
         cls, module: ast.Module, scope: Optional[ast.AST] = None,
         specs: Optional[TaintSpecs] = None,
         import_map: Optional[ImportMap] = None,
+        taint_mode: str = "balanced",
     ) -> "TransferContext":
         from pathlib import Path
 
@@ -74,6 +77,8 @@ class TransferContext:
             module_constants,
             shadowed_names,
             local_names,
+            taint_mode,
+            module,
         )
 
     def resolve(self, dotted: str) -> str:
@@ -474,7 +479,34 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
         )
         return value
     if isinstance(expr, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-        return CLEAN
+        local_env = dict(env)
+        result = CLEAN
+        for generator in expr.generators:
+            iterable_taint = eval_expr(generator.iter, local_env, ctx)
+            _bind_target(
+                generator.target,
+                iterable_taint,
+                local_env,
+                generator,
+                "comprehension iteration",
+                ctx=ctx,
+            )
+            for condition in generator.ifs:
+                eval_expr(condition, local_env, ctx)
+        if isinstance(expr, ast.DictComp):
+            key_taint = eval_expr(expr.key, local_env, ctx)
+            value_taint = eval_expr(expr.value, local_env, ctx)
+            result = join(join(key_taint, value_taint), CLEAN)
+        else:
+            result = join(
+                eval_expr(expr.elt, local_env, ctx),
+                join(
+                    eval_expr(expr.generators[0].iter, env, ctx)
+                    if expr.generators else CLEAN,
+                    CLEAN,
+                ),
+            )
+        return _record_hop(result, expr, "comprehension", "comprehension")
     if isinstance(expr, ast.Dict):
         return _join_expressions(
             (item for pair in zip(expr.keys, expr.values) for item in pair if item),
@@ -692,10 +724,31 @@ def transfer_node(node, env: Env, ctx: TransferContext) -> Env:
     elif node.kind == "withenter" and isinstance(statement, ast.withitem):
         value = eval_expr(statement.context_expr, env, ctx)
         if statement.optional_vars is not None:
+            dotted = _node_name(statement.context_expr)
+            if isinstance(statement.context_expr, ast.Call):
+                dotted = _node_name(statement.context_expr.func)
+            if dotted and is_clean_context_call(dotted):
+                value = CLEAN
             _bind_target(statement.optional_vars, value, env, statement, "with entry")
     elif node.kind == "exceptbind" and isinstance(statement, ast.ExceptHandler):
         if statement.name:
-            env[statement.name] = CLEAN
+            value = CLEAN
+            if ctx.taint_mode == "deep" and ctx.module is not None:
+                for node in ast.walk(ctx.module):
+                    try_handlers = getattr(node, "handlers", ())
+                    if statement not in try_handlers:
+                        continue
+                    try:
+                        body = node.body
+                    except AttributeError:
+                        continue
+                    for child in body:
+                        for call in ast.walk(child):
+                            if isinstance(call, ast.Call):
+                                dotted = _node_name(call.func)
+                                if dotted and ctx.specs.match_source(dotted, "call", ctx):
+                                    value = join(value, eval_expr(call, env, ctx))
+            env[statement.name] = value
     else:
         _eval_side_effects(statement, env, ctx)
     return env
