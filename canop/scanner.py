@@ -422,6 +422,7 @@ def run_scan(
     files_scanned = 0
     lines_scanned = 0
     files_skipped_ignore = 0
+    framework_handler_count = 0
     engine_used = "semgrep"  # default; upgraded to semgrep+ast if Semgrep CLI runs
 
     # ── Phase 1: Semgrep scan (Python-focused, AST-level) ──────────────
@@ -485,10 +486,12 @@ def run_scan(
             if taint_engine in {"v2", "both"}:
                 from canop.taint.engine import TaintEngine
 
-                v2_findings = TaintEngine(taint_mode).analyze_files(
+                taint_engine_v2 = TaintEngine(taint_mode)
+                v2_findings = taint_engine_v2.analyze_files(
                     path_obj,
                     changed_files=changed_files,
                 )
+                framework_handler_count = taint_engine_v2.framework_handler_count
 
             if taint_engine == "both":
                 merged = {
@@ -701,6 +704,7 @@ def run_scan(
         "rules_loaded": rules_loaded,
         "category_count": len(categories),
         "language_breakdown": language_breakdown,
+        "framework_handler_count": framework_handler_count,
     }
 
 

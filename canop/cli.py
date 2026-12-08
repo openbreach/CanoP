@@ -74,7 +74,8 @@ def cli(ctx):
     metavar='ENGINE',
     help='Python taint engine: legacy, v2 (beta), or both',
 )
-def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show_all, limit, taint_mode, taint_engine):
+@click.option('--verbose', is_flag=True, default=False, help='Show framework and analysis diagnostics')
+def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show_all, limit, taint_mode, taint_engine, verbose):
     """Scan a directory for security vulnerabilities"""
     
     try:
@@ -135,6 +136,10 @@ def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show
         summary_text.append(f"Rules loaded  : {rule_count} patterns across {category_count} categories\n")
         summary_text.append(f"Duration      : {results['duration_ms']}ms\n")
         summary_text.append(f"Findings      : {len(findings)}\n")
+        if verbose and taint_engine in {"v2", "both"}:
+            summary_text.append(
+                f"Framework handlers detected: {results.get('framework_handler_count', 0)}\n"
+            )
         if results.get('files_skipped_ignore', 0) > 0:
             summary_text.append(f"Ignored       : {results['files_skipped_ignore']} files (.canopignore)\n")
         if results.get('changed_only'):
