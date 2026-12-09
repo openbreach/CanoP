@@ -11,6 +11,7 @@ from .guards import refine_edge
 from .python_models import ImportMap, detect_framework_handler, init_handler_env
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
+from .summaries import build_function_summaries
 from .transfer import RawFinding, TransferContext, _node_name, collect_findings, transfer_node
 from .trace import TraceStep, build_trace
 
@@ -117,6 +118,12 @@ class TaintEngine:
 
             lines = source.splitlines()
             import_map = ImportMap.build(tree)
+            summaries = build_function_summaries(
+                tree,
+                self.specs,
+                import_map=import_map,
+                taint_mode=self.taint_mode,
+            )
             functions = sorted(
                 (
                     node
@@ -138,6 +145,10 @@ class TaintEngine:
                         rel_path,
                         lines,
                         getattr(function, "lineno", 1),
+                        summaries.resolver_for(
+                            summaries.qualname_for(function)
+                        ),
+                        summaries.base_context,
                     )
                 )
 
@@ -157,6 +168,8 @@ class TaintEngine:
                     rel_path,
                     lines,
                     1,
+                    summaries.resolver_for(""),
+                    summaries.base_context,
                 )
             )
 
@@ -178,6 +191,8 @@ class TaintEngine:
         rel_path: str,
         lines: List[str],
         scope_line: int,
+        summary_resolver=None,
+        base_context: Optional[TransferContext] = None,
     ) -> List[dict]:
         try:
             started = time.monotonic()
@@ -187,7 +202,9 @@ class TaintEngine:
                 self.specs,
                 import_map=import_map,
                 taint_mode=self.taint_mode,
+                base_context=base_context,
             )
+            context.summary_resolver = summary_resolver
             cfg = CFGBuilder().build(scope)
             init_env = {}
             if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -249,6 +266,8 @@ class TaintEngine:
         col = getattr(finding.node, "col_offset", 0) + 1
         dotted = _node_name(finding.node.func) or finding.spec.name
         sink_name = context.resolve(dotted)
+        if finding.trace_sink_name is not None:
+            sink_name = finding.trace_sink_name
         rule_id = _LEGACY_RULE_IDS.get(sink_name, finding.spec.id)
         source_specs = [
             spec
@@ -274,8 +293,16 @@ class TaintEngine:
             {
                 "kind": finding.spec.kind,
                 "name": sink_name,
-                "line": line,
-                "col": col,
+                "line": (
+                    finding.trace_sink_line
+                    if finding.trace_sink_line is not None
+                    else line
+                ),
+                "col": (
+                    finding.trace_sink_col + 1
+                    if finding.trace_sink_col is not None
+                    else col
+                ),
             },
             lines,
         )
@@ -309,7 +336,14 @@ class TaintEngine:
             "cwe": finding.spec.cwe,
             "fix_hint": _FIX_HINT_BY_KIND[finding.spec.kind],
             "source": {"kind": item.label, "line": item.origin.line},
-            "sink": {"kind": sink_name, "line": line},
+            "sink": {
+                "kind": sink_name,
+                "line": (
+                    finding.trace_sink_line
+                    if finding.trace_sink_line is not None
+                    else line
+                ),
+            },
             "trace": serialized_trace,
             "engine": "taint-v2",
             "taint_mode": self.taint_mode,
