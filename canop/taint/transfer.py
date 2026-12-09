@@ -2,7 +2,19 @@
 
 import ast
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import (
+    AbstractSet,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from .lattice import (
     CLEAN,
@@ -22,6 +34,28 @@ from .specs import SinkSpec, TaintSpecs
 _NOT_CONSTANT = object()
 
 
+class SinkSummary(Protocol):
+    kind: str
+    rule_id: str
+    name: str
+    line: int
+    col: int
+    neutralized_so_far: AbstractSet[str]
+    path: Sequence[Hop]
+
+
+class FunctionSummary(Protocol):
+    qualname: str
+    params: Sequence[str]
+    has_varargs: bool
+    positional_count: int
+    varargs_index: Optional[int]
+    kwargs_index: Optional[int]
+    param_to_return: Mapping[int, AbstractSet[str]]
+    intrinsic_return: Taint
+    param_to_sink: Mapping[int, Sequence[SinkSummary]]
+
+
 @dataclass
 class TransferContext:
     specs: TaintSpecs
@@ -33,6 +67,9 @@ class TransferContext:
     local_names: Set[str]
     taint_mode: str = "balanced"
     module: Optional[ast.Module] = None
+    summary_resolver: Optional[
+        Callable[[ast.Call], Optional[FunctionSummary]]
+    ] = None
 
     @classmethod
     def from_module(
@@ -40,10 +77,13 @@ class TransferContext:
         specs: Optional[TaintSpecs] = None,
         import_map: Optional[ImportMap] = None,
         taint_mode: str = "balanced",
+        base_context: Optional["TransferContext"] = None,
     ) -> "TransferContext":
         from pathlib import Path
 
-        if import_map is None:
+        if base_context is not None:
+            import_map = ImportMap(base_context.aliases, base_context.imports)
+        elif import_map is None:
             import_map = ImportMap.build(module)
         params: Set[str] = set()
         if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
@@ -65,12 +105,22 @@ class TransferContext:
         if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             local_assigned_names = _assigned_names(scope)
             local_names = _assigned_names(scope, include_imports=True)
-        shadowed_names = _assigned_names(module) | local_assigned_names
-        module_constants = _module_collection_constants(module)
-        if specs is None:
+        shadowed_names = (
+            base_context.shadowed_names | local_assigned_names
+            if base_context is not None
+            else _assigned_names(module) | local_assigned_names
+        )
+        module_constants = (
+            base_context.module_constants
+            if base_context is not None
+            else _module_collection_constants(module)
+        )
+        if base_context is not None:
+            specs = base_context.specs
+        elif specs is None:
             specs = TaintSpecs.load(Path(__file__).parents[1] / "rules")
         return cls(
-            specs,
+            specs if base_context is None else base_context.specs,
             set(import_map.imports),
             dict(import_map.aliases),
             params,
@@ -96,6 +146,9 @@ class RawFinding:
     node: ast.Call
     hits: Tuple[Item, ...]
     trace: Tuple[Hop, ...]
+    trace_sink_line: Optional[int] = None
+    trace_sink_col: Optional[int] = None
+    trace_sink_name: Optional[str] = None
 
 
 def _dotted_name(node: ast.AST) -> Optional[str]:
@@ -370,6 +423,59 @@ def _call_arguments(call: ast.Call) -> Tuple[ast.expr, ...]:
     return tuple(call.args) + tuple(keyword.value for keyword in call.keywords)
 
 
+def map_summary_arguments(
+    call: ast.Call, summary: FunctionSummary, env: Env, ctx: TransferContext
+) -> Dict[int, Taint]:
+    """Map known call arguments to summary parameters conservatively."""
+    params = summary.params
+    positional_count = summary.positional_count
+    varargs_index = summary.varargs_index
+    kwargs_index = summary.kwargs_index
+    mapped = {index: CLEAN for index in range(len(params))}
+    bound_receiver = (
+        isinstance(call.func, ast.Attribute)
+        and isinstance(call.func.value, ast.Name)
+        and call.func.value.id in {"self", "cls"}
+        and params
+        and params[0] in {"self", "cls"}
+    )
+    positional_index = 1 if bound_receiver else 0
+    for argument in call.args:
+        value_node = argument.value if isinstance(argument, ast.Starred) else argument
+        value = eval_expr(value_node, env, ctx)
+        if isinstance(argument, ast.Starred):
+            if varargs_index is not None:
+                mapped[varargs_index] = join(mapped[varargs_index], value)
+            for index in range(positional_index, positional_count):
+                mapped[index] = join(mapped[index], value)
+            positional_index = positional_count
+            continue
+        if positional_index < positional_count:
+            mapped[positional_index] = join(mapped[positional_index], value)
+            positional_index += 1
+        elif varargs_index is not None:
+            mapped[varargs_index] = join(mapped[varargs_index], value)
+        else:
+            for index in range(positional_count):
+                mapped[index] = join(mapped[index], value)
+
+    param_indexes = {name: index for index, name in enumerate(params)}
+    for keyword in call.keywords:
+        value = eval_expr(keyword.value, env, ctx)
+        if keyword.arg is None:
+            if kwargs_index is not None:
+                mapped[kwargs_index] = join(mapped[kwargs_index], value)
+            for index in range(len(params)):
+                mapped[index] = join(mapped[index], value)
+            continue
+        parameter_index = param_indexes.get(keyword.arg)
+        if parameter_index is not None:
+            mapped[parameter_index] = join(mapped[parameter_index], value)
+        elif kwargs_index is not None:
+            mapped[kwargs_index] = join(mapped[kwargs_index], value)
+    return mapped
+
+
 def _match_sanitizer(dotted: str, ctx: TransferContext):
     root = dotted.partition(".")[0]
     if root in ctx.params:
@@ -451,6 +557,37 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
                 method is not None or root not in ctx.params
             ):
                 return CLEAN
+
+            if ctx.summary_resolver is not None:
+                summary = ctx.summary_resolver(expr)
+                if summary is not None:
+                    mapped = map_summary_arguments(expr, summary, env, ctx)
+                    result = summary.intrinsic_return
+                    for parameter_index, neutralized_kinds in (
+                        summary.param_to_return.items()
+                    ):
+                        argument_taint = mapped.get(parameter_index, CLEAN)
+                        result = join(
+                            result,
+                            neutralize(argument_taint, neutralized_kinds),
+                        )
+                    hop = Hop(
+                        getattr(expr, "lineno", 0),
+                        summary.qualname,
+                        f"summary: via {summary.qualname}()",
+                        getattr(expr, "col_offset", -1) + 1,
+                    )
+                    result = frozenset(
+                        item
+                        if sum(
+                            trace_hop.note.startswith("summary")
+                            for trace_hop in item.trace
+                        )
+                        >= 3
+                        else next(iter(extend_trace(frozenset({item}), hop)))
+                        for item in result
+                    )
+                    return result
 
             result = CLEAN
             if isinstance(expr.func, ast.Attribute):
@@ -846,60 +983,29 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
         for node in cfg.blocks[block_id].nodes:
             for call in _walk_calls(node.ast, env, ctx):
                 dotted = _node_name(call.func)
-                if not dotted:
-                    continue
-                spec = ctx.specs.match_sink(dotted, ctx)
-                if spec is None or not _condition_matches(spec, call, ctx):
-                    continue
-                taint = CLEAN
-                for argument in _selected_arguments(spec, call):
-                    taint = join(taint, eval_expr(argument, env, ctx))
-                hits = tuple(
-                    item
-                    for item in is_hit(taint, spec.kind)
-                    if not item.label.startswith("PARAM:")
-                )
-                if not hits:
-                    continue
-                line = getattr(call, "lineno", 0)
-                col = getattr(call, "col_offset", 0)
-                for item in hits:
-                    key = (spec.id, line, col)
-                    trace = item.trace + (
-                        Hop(line, dotted, "sink", col + 1),
-                    )
-                    previous = findings.get(key)
-                    if previous is None:
-                        findings[key] = RawFinding(
-                            spec.id, spec, call, (item,), trace
+                if dotted:
+                    spec = ctx.specs.match_sink(dotted, ctx)
+                    if spec is not None and _condition_matches(spec, call, ctx):
+                        taint = CLEAN
+                        for argument in _selected_arguments(spec, call):
+                            taint = join(taint, eval_expr(argument, env, ctx))
+                        hits = tuple(
+                            item
+                            for item in is_hit(taint, spec.kind)
+                            if not item.label.startswith("PARAM:")
                         )
-                    else:
-                        matched_index = next(
-                            (
-                                index
-                                for index, previous_item in enumerate(previous.hits)
-                                if previous_item == item
-                            ),
-                            None,
-                        )
-                        updated_hits = list(previous.hits)
-                        if matched_index is None:
-                            updated_hits.append(item)
-                        elif _trace_key(item.trace) < _trace_key(
-                            updated_hits[matched_index].trace
-                        ):
-                            updated_hits[matched_index] = item
-                        if _trace_key(trace) < _trace_key(previous.trace):
-                            selected_trace = trace
-                        else:
-                            selected_trace = previous.trace
-                        findings[key] = RawFinding(
-                            previous.rule_id,
-                            previous.spec,
-                            previous.node,
-                            tuple(updated_hits),
-                            selected_trace,
-                        )
+                        for item in hits:
+                            line = getattr(call, "lineno", 0)
+                            col = getattr(call, "col_offset", 0)
+                            trace = item.trace + (
+                                Hop(line, dotted, "sink", col + 1),
+                            )
+                            _merge_finding(
+                                findings,
+                                RawFinding(spec.id, spec, call, (item,), trace),
+                            )
+                for finding in _summary_call_findings(call, env, ctx):
+                    _merge_finding(findings, finding)
             transfer_node(node, env, ctx)
     return sorted(
         findings.values(),
@@ -909,6 +1015,109 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
             finding.rule_id,
             min(item.origin.line for item in finding.hits),
         ),
+    )
+
+
+def _summary_call_findings(
+    call: ast.Call, env: Env, ctx: TransferContext
+) -> List[RawFinding]:
+    if ctx.summary_resolver is None:
+        return []
+    summary = ctx.summary_resolver(call)
+    if summary is None:
+        return []
+    mapped = map_summary_arguments(call, summary, env, ctx)
+    findings = []
+    call_line = getattr(call, "lineno", 0)
+    call_col = getattr(call, "col_offset", 0)
+    call_hop = Hop(
+        call_line,
+        summary.qualname,
+        f"summary: via {summary.qualname}()",
+        call_col + 1,
+    )
+    specs_by_id = {spec.id: spec for spec in ctx.specs.sinks}
+    for parameter_index, sink_hits in summary.param_to_sink.items():
+        argument_taint = mapped.get(parameter_index, CLEAN)
+        for sink_hit in sink_hits:
+            spec = specs_by_id.get(sink_hit.rule_id)
+            if spec is None:
+                continue
+            hits = is_hit(
+                neutralize(argument_taint, sink_hit.neutralized_so_far),
+                sink_hit.kind,
+            )
+            for item in hits:
+                if item.label.startswith("PARAM:"):
+                    continue
+                trace = list(item.trace)
+                for hop in (call_hop, *sink_hit.path):
+                    summary_count = sum(
+                        existing.note.startswith("summary") for existing in trace
+                    )
+                    if hop.note.startswith("summary") and summary_count >= 3:
+                        continue
+                    trace.append(hop)
+                summarized_item = Item(
+                    item.label,
+                    item.origin,
+                    item.neutralized,
+                    tuple(trace),
+                    item.unknown_guard,
+                )
+                findings.append(
+                    RawFinding(
+                        sink_hit.rule_id,
+                        spec,
+                        call,
+                        (summarized_item,),
+                        tuple(trace),
+                        sink_hit.line,
+                        sink_hit.col,
+                        sink_hit.name,
+                    )
+                )
+    return findings
+
+
+def _merge_finding(
+    findings: Dict[Tuple[str, int, int], RawFinding], finding: RawFinding
+) -> None:
+    line = getattr(finding.node, "lineno", 0)
+    col = getattr(finding.node, "col_offset", 0)
+    key = (finding.rule_id, line, col)
+    previous = findings.get(key)
+    if previous is None:
+        findings[key] = finding
+        return
+    updated_hits = list(previous.hits)
+    for item in finding.hits:
+        matched_index = next(
+            (
+                index
+                for index, previous_item in enumerate(updated_hits)
+                if previous_item == item
+            ),
+            None,
+        )
+        if matched_index is None:
+            updated_hits.append(item)
+        elif _trace_key(item.trace) < _trace_key(updated_hits[matched_index].trace):
+            updated_hits[matched_index] = item
+    selected = (
+        finding
+        if _trace_key(finding.trace) < _trace_key(previous.trace)
+        else previous
+    )
+    findings[key] = RawFinding(
+        previous.rule_id,
+        previous.spec,
+        previous.node,
+        tuple(updated_hits),
+        selected.trace,
+        selected.trace_sink_line,
+        selected.trace_sink_col,
+        selected.trace_sink_name,
     )
 
 
