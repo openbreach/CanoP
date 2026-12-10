@@ -1,0 +1,2 @@
+# Intentionally vulnerable, isolated benchmark inputs.
+benchmarks/python/cases/**

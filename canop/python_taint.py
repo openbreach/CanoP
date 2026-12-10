@@ -171,10 +171,15 @@ def _merge_state(*states: Optional[TaintState]) -> TaintState:
 class PythonTaintAnalyzer:
     def analyze_files(self, root: Path, changed_files: Optional[Set[str]] = None) -> List[dict]:
         findings: List[dict] = []
+        from canop.scanner import _is_ignored, _load_ignore_patterns
+
+        ignore_patterns = _load_ignore_patterns(root)
         for path in sorted(root.rglob("*.py")):
             if any(part in {".git", ".venv", "venv", "__pycache__", "build", "dist"} for part in path.parts):
                 continue
             rel = path.relative_to(root).as_posix()
+            if ignore_patterns and _is_ignored(rel, ignore_patterns):
+                continue
             if changed_files is not None and rel not in changed_files:
                 continue
             try:

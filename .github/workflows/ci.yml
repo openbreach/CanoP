@@ -35,6 +35,9 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
+      - name: Run Python taint benchmark smoke suite
+        run: python benchmarks/python/run.py --engines legacy,v2 --check-v2
+
       - name: Verify CLI
         run: python -m canop.cli --version
 
