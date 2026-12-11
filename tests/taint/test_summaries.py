@@ -134,6 +134,18 @@ class FunctionSummaryTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["line"], 5)
 
+    def test_redefined_function_nodes_keep_qualified_name_lookup(self):
+        findings = self.analyze(
+            "import os\n"
+            "def handler():\n"
+            "    pass\n"
+            "def handler():\n"
+            "    os.system(input())\n"
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["line"], 5)
+
     def test_recursive_and_mutually_recursive_summaries_converge(self):
         findings = self.analyze(
             "def recursive(value, again):\n"

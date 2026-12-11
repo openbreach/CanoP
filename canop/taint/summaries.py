@@ -229,14 +229,13 @@ class SummaryIndex:
         functions: Dict[str, _Function],
         summaries: Dict[str, FuncSummary],
         base_context: TransferContext,
+        qualnames_by_node: Dict[int, str],
     ) -> None:
         self.module = module
         self.functions = functions
         self.summaries = summaries
         self.base_context = base_context
-        self._qualnames_by_node = {
-            id(function.node): name for name, function in functions.items()
-        }
+        self._qualnames_by_node = qualnames_by_node
 
     def qualname_for(self, node: ast.AST) -> str:
         return self._qualnames_by_node[id(node)]
@@ -279,7 +278,7 @@ def build_function_summaries(
     taint_mode: str = "balanced",
 ) -> SummaryIndex:
     """Build bounded, deterministic summaries for all local functions."""
-    functions = _collect_functions(module)
+    functions, qualnames_by_node = _collect_functions(module)
     base_context = TransferContext.from_module(
         module,
         specs=specs,
@@ -298,7 +297,9 @@ def build_function_summaries(
     summaries = {
         name: _empty_summary(function) for name, function in functions.items()
     }
-    index = SummaryIndex(module, functions, summaries, base_context)
+    index = SummaryIndex(
+        module, functions, summaries, base_context, qualnames_by_node
+    )
     prepared = {}
     deadlines = {}
     failed = set()
@@ -341,13 +342,12 @@ def build_function_summaries(
     return index
 
 
-def _collect_functions(module: ast.Module) -> Dict[str, _Function]:
-    parents: Dict[ast.AST, ast.AST] = {}
-    for parent in ast.walk(module):
-        for child in ast.iter_child_nodes(parent):
-            parents[child] = parent
-
+def _collect_functions(
+    module: ast.Module,
+) -> tuple[Dict[str, _Function], Dict[int, str]]:
+    parents = _function_parent_map(module)
     functions: Dict[str, _Function] = {}
+    qualnames_by_node = {}
     nodes = sorted(
         (
             node
@@ -361,15 +361,8 @@ def _collect_functions(module: ast.Module) -> Dict[str, _Function]:
         ),
     )
     for node in nodes:
-        enclosing = []
-        parent = parents.get(node)
-        while parent is not None:
-            if isinstance(
-                parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-            ):
-                enclosing.append(parent.name)
-            parent = parents.get(parent)
-        qualname = ".".join((*reversed(enclosing), node.name))
+        qualname = _function_qualname(node, parents)
+        qualnames_by_node[id(node)] = qualname
         class_qualname = ""
         parent = parents.get(node)
         while parent is not None:
@@ -387,7 +380,30 @@ def _collect_functions(module: ast.Module) -> Dict[str, _Function]:
                 break
             parent = parents.get(parent)
         functions[qualname] = _Function(node, qualname, class_qualname)
-    return functions
+    return functions, qualnames_by_node
+
+
+def _function_parent_map(module: ast.Module) -> Dict[ast.AST, ast.AST]:
+    parents = {}
+    for parent in ast.walk(module):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+    return parents
+
+
+def _function_qualname(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    parents: Mapping[ast.AST, ast.AST],
+) -> str:
+    enclosing = []
+    parent = parents.get(node)
+    while parent is not None:
+        if isinstance(
+            parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            enclosing.append(parent.name)
+        parent = parents.get(parent)
+    return ".".join((*reversed(enclosing), node.name))
 
 
 def _function_calls(function: ast.AST) -> List[ast.Call]:
