@@ -66,6 +66,15 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result["findings"], [])
         self.assertEqual(result["files_skipped_ignore"], 1)
 
+    def test_canopignore_excludes_legacy_taint_findings(self):
+        result = self.scan_files(
+            {"ignored.py": "import os\nos.system(input())\n"},
+            ignore="ignored.py\n",
+        )
+
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(result["files_skipped_ignore"], 1)
+
     def test_sarif_contains_release_metadata_and_findings(self):
         result = self.scan_files({"app.py": "password = input()\nprint(password)\n"})
 

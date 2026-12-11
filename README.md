@@ -51,9 +51,9 @@ canop scan . --changed
 
 Use `canop --help` or `canop scan --help` for all options.
 
-## Python Taint Analysis (Beta)
+## Python Taint Analysis (Preview)
 
-The established `legacy` engine remains the default. Try the experimental v2 engine with:
+The established `legacy` engine remains the default. The opt-in v2 engine is selected with:
 
 ```bash
 canop scan . --taint-engine v2
@@ -63,9 +63,11 @@ Use `--taint-engine both` to run both engines and prefer v2 traces for duplicate
 
 Taint mode is controlled by `--taint-mode`: `fast` disables taint analysis, `balanced` is the default, and `deep` includes lower-confidence sources. The engine selection affects Python taint analysis; the regular pattern scanner still runs.
 
-V2 analyzes Python only and tracks explicit flows within a single function. It does not track implicit flows or data across functions or files. It reports only modeled sources and sinks, so **no findings does not mean the code is secure**.
+V2 analyzes Python only and tracks explicit flows within a function, with in-file function summaries for helper calls. It does not track implicit flows or data across files. It reports only modeled sources and sinks, so **no findings does not mean the code is secure**.
 
 V2 findings include bounded source-to-sink traces in terminal output and JSON. SARIF exports include `codeFlows` locations for GitHub code scanning.
+
+V2 remains opt-in until its release benchmarks pass. The current smoke suite and its limitations are documented in [benchmarks/python/README.md](benchmarks/python/README.md). A small smoke-suite score is not evidence that release gates or performance goals have been met.
 
 ## CI and Reports
 
