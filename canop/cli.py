@@ -128,11 +128,6 @@ def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show
         summary_text.append(f"Lines scanned : {results['lines_scanned']:,}\n")
         rule_count = results.get('rules_loaded', 0)
         category_count = results.get('category_count', 0)
-        engine = results.get('engine', 'semgrep')
-        if engine == 'semgrep+ast':
-            summary_text.append(f"Engine        : Semgrep (AST + pattern)\n")
-        else:
-            summary_text.append(f"Engine        : Semgrep\n")
         summary_text.append(f"Rules loaded  : {rule_count} patterns across {category_count} categories\n")
         summary_text.append(f"Duration      : {results['duration_ms']}ms\n")
         summary_text.append(f"Findings      : {len(findings)}\n")
