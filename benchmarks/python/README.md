@@ -1,6 +1,6 @@
 # Python taint benchmark
 
-Run the deterministic, self-contained corpus from the repository root:
+Run the deterministic, labeled corpus from the repository root:
 
 ```powershell
 python benchmarks/python/run.py --check-v2
@@ -15,13 +15,15 @@ Both analyzers run in fresh processes for timing; command startup is included.
 
 Each case's first line is `# expect: none` or `# expect: <rule_id>@<line>`.
 `safe_` and `vuln_` filenames are not used to infer expected results; the
-annotation is authoritative. `--check-v2` fails if v2 misses a labeled case
-or reports on a case labeled safe. It is intended for fast CI feedback, not
-as evidence that the full release gates are satisfied. Results include
-engine-by-engine metrics to inform CanoP's internal release evaluation.
+annotation is authoritative. The corpus has 150 labeled cases, split evenly between vulnerable examples
+and safe controls. `--check-v2` enforces at least 150 labeled cases, at least
+40% safe cases, exact expected rule IDs and locations, and the 5-second
+synthetic 10K LOC limit. It includes import aliases and `from ... import ...`,
+nested attribute access, in-file helper flows, sanitizer controls, and Flask,
+Django, and FastAPI request sources.
 
-The current corpus is a small, hand-authored smoke suite, not a
-representative application benchmark. It does not contain the P10 target of
-150 labeled cases, pinned real-world repositories, manual triage, or CVE
-revision pairs. Results apply only to the cases and environment documented in
-the report.
+This is a hand-authored regression corpus, not a representative application
+benchmark. Passing it does not satisfy the remaining P10 release gates:
+pinned real-world repositories, manual triage of real findings, and vulnerable
+and patched CVE revision pairs. Results apply only to these cases and the
+environment documented in the report.

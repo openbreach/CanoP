@@ -60,7 +60,7 @@ class Metrics:
 class EngineRun:
     engine: str
     elapsed_s: float | None
-    locations: dict[Path, Counter[int]]
+    locations: dict[Path, Counter[tuple[int, str]]]
     elapsed_samples_s: tuple[float, ...] = ()
 
 
@@ -99,16 +99,18 @@ def load_cases() -> list[Case]:
 
 def _locations_from_findings(
     findings: Iterable[dict], cases: list[Case], base_root: Path = ROOT
-) -> dict[Path, Counter[int]]:
+) -> dict[Path, Counter[tuple[int, str]]]:
     case_paths = {case.path for case in cases}
-    locations: dict[Path, Counter[int]] = defaultdict(Counter)
+    locations: dict[Path, Counter[tuple[int, str]]] = defaultdict(Counter)
     for finding in findings:
         candidate = Path(finding["path"])
         if not candidate.is_absolute():
             candidate = base_root / candidate
         candidate = candidate.resolve()
         if candidate in case_paths:
-            locations[candidate][int(finding["line"])] += 1
+            locations[candidate][
+                (int(finding["line"]), finding["rule_id"])
+            ] += 1
     return locations
 
 
@@ -168,7 +170,7 @@ def measure(cases: list[Case], run: EngineRun) -> dict[str, Metrics]:
         tp = 0
         fn = 0
         if case.expected_line is not None:
-            tp = min(counts[case.expected_line], 1)
+            tp = min(counts[(case.expected_line, case.expected_rule)], 1)
             fn = 1 - tp
         fp = total_findings - tp
         values = totals[case.kind]
@@ -266,7 +268,7 @@ def render_results(
         f"- Platform: `{platform.system()} {platform.release()} ({platform.machine()})`",
         f"- Corpus: {len(cases)} labeled cases ({vulnerable_cases} vulnerable, "
         f"{safe_cases} safe; {safe_cases / len(cases):.1%} safe), {loc:,} LOC",
-        "- Scope: hand-authored smoke suite only; not a release-gate corpus.",
+        "- Scope: hand-authored Python regression corpus; not a real-world app benchmark.",
         "",
         "## Overall and per-kind metrics",
         "",
@@ -321,16 +323,18 @@ def render_results(
             "",
             "## Scope",
             "",
-            "This is a small, hand-authored smoke suite. Its measurements describe "
-            "only these cases and this synthetic input; they are not a release "
-            "certification.",
+            f"- P10 labeled-corpus target (>=150 cases, >=40% safe): "
+            f"**{'pass' if len(cases) >= 150 and safe_cases / len(cases) >= 0.4 else 'not met'}** "
+            f"({len(cases)} cases; {safe_cases / len(cases):.1%} safe).",
             "",
-            "P10's release gates are **not met**: the target is at least 150 labeled "
-            "cases (including at least 40% safe look-alikes), pinned revisions of "
-            "10–15 real applications, manual labels for about 150 real findings, "
-            "about 15 vulnerable/patched CVE pairs, and full performance/crash "
-            "validation. This smoke suite does not include those datasets. Keep "
-            "v2 opt-in until the complete release gates pass.",
+            "This is a hand-authored regression corpus; its results apply only to "
+            "these cases and the synthetic throughput input, not to real "
+            "applications.",
+            "",
+            "The remaining P10 release gates are not complete: pinned revisions "
+            "of 10–15 real applications, manual labels for about 150 real "
+            "findings, about 15 vulnerable/patched CVE pairs, and full "
+            "performance/crash validation. Keep v2 opt-in until those gates pass.",
             "",
             "No random inputs are used. The case annotations and tool configuration "
             "are version-controlled alongside this report.",
@@ -370,6 +374,17 @@ def main() -> int:
 
     try:
         cases = load_cases()
+        if args.check_v2:
+            if len(cases) < 150:
+                raise ValueError(
+                    f"P10 requires at least 150 labeled cases; found {len(cases)}"
+                )
+            safe_cases = sum(case.expected_line is None for case in cases)
+            if safe_cases / len(cases) < 0.4:
+                raise ValueError(
+                    "P10 requires at least 40% safe cases; "
+                    f"found {safe_cases}/{len(cases)}"
+                )
         runs = [_run_engine(engine, cases, CASES_DIR) for engine in selected]
         scale_runs = [
             run_scale_benchmark(engine, cases) for engine in selected
