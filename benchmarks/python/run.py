@@ -323,7 +323,7 @@ def render_results(
             "",
             "## Scope",
             "",
-            f"- P10 labeled-corpus target (>=150 cases, >=40% safe): "
+            f"- Labeled-corpus thresholds (>=150 cases, >=40% safe): "
             f"**{'pass' if len(cases) >= 150 and safe_cases / len(cases) >= 0.4 else 'not met'}** "
             f"({len(cases)} cases; {safe_cases / len(cases):.1%} safe).",
             "",
@@ -331,10 +331,10 @@ def render_results(
             "these cases and the synthetic throughput input, not to real "
             "applications.",
             "",
-            "The remaining P10 release gates are not complete: pinned revisions "
-            "of 10–15 real applications, manual labels for about 150 real "
-            "findings, about 15 vulnerable/patched CVE pairs, and full "
-            "performance/crash validation. Keep v2 opt-in until those gates pass.",
+            "Real-world detection quality has not been measured. Evaluating "
+            "pinned applications, manually reviewing findings, and comparing "
+            "vulnerable and patched revisions are still needed. Keep v2 opt-in "
+            "until this broader validation is complete.",
             "",
             "No random inputs are used. The case annotations and tool configuration "
             "are version-controlled alongside this report.",
@@ -377,12 +377,13 @@ def main() -> int:
         if args.check_v2:
             if len(cases) < 150:
                 raise ValueError(
-                    f"P10 requires at least 150 labeled cases; found {len(cases)}"
+                    "Benchmark requires at least 150 labeled cases; "
+                    f"found {len(cases)}"
                 )
             safe_cases = sum(case.expected_line is None for case in cases)
             if safe_cases / len(cases) < 0.4:
                 raise ValueError(
-                    "P10 requires at least 40% safe cases; "
+                    "Benchmark requires at least 40% safe cases; "
                     f"found {safe_cases}/{len(cases)}"
                 )
         runs = [_run_engine(engine, cases, CASES_DIR) for engine in selected]
