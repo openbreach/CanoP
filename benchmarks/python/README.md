@@ -23,7 +23,7 @@ nested attribute access, in-file helper flows, sanitizer controls, and Flask,
 Django, and FastAPI request sources.
 
 This is a hand-authored regression corpus, not a representative application
-benchmark. Passing it does not satisfy the remaining P10 release gates:
-pinned real-world repositories, manual triage of real findings, and vulnerable
-and patched CVE revision pairs. Results apply only to these cases and the
-environment documented in the report.
+benchmark. Passing it does not establish real-world detection quality.
+Evaluating pinned real-world repositories, manually reviewing findings, and
+comparing vulnerable and patched revisions are still needed. Results apply
+only to these cases and the environment documented in the report.
