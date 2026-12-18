@@ -10,7 +10,7 @@
 
 [![PyPI version](https://badge.fury.io/py/canop.svg)](https://pypi.org/project/canop/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
 CanoP is a local security scanner for AI-generated code. It reports findings with remediation guidance, exports JSON and SARIF, and supports CI gates by severity or security score.
