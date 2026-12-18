@@ -518,9 +518,6 @@ class CFGBuilderTests(unittest.TestCase):
             any(edge.kind == "false" and edge.dst == cfg.exit for edge in branch.succ)
         )
 
-    @unittest.skipUnless(
-        getattr(ast, "Match", None) is not None, "match requires Python 3.10+"
-    )
     def test_match_cases_rejoin(self):
         cfg = self.build(
             "def f(value):\n"
