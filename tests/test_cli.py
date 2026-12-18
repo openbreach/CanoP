@@ -80,6 +80,9 @@ class CliTests(unittest.TestCase):
                 result = runner.invoke(cli, ["scan", str(root), "--json-out", str(output)])
 
             self.assertEqual(result.exit_code, 0, result.output)
+            output_text = unstyle(result.output)
+            self.assertNotIn("Engine", output_text)
+            self.assertNotIn("Semgrep", output_text)
             report = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(report["findings"], [])
             self.assertEqual(report["security_score"], 100)
@@ -198,6 +201,8 @@ class CliTests(unittest.TestCase):
             report = json.loads(output.read_text(encoding="utf-8"))
 
         self.assertNotIn("taint engine v2 (beta)", unstyle(result.output))
+        self.assertNotIn("Engine", unstyle(result.output))
+        self.assertNotIn("Python taint", unstyle(result.output))
         self.assertFalse(
             any(finding["engine"] == "taint-v2" for finding in report["findings"])
         )
