@@ -43,3 +43,18 @@ jobs:
 
       - name: Scan repository
         run: python -m canop.cli scan . --fail-on CRITICAL
+
+  ci-pass:
+    name: ci-pass
+    runs-on: ubuntu-22.04
+    needs: test
+    if: always()
+    steps:
+      - name: Check test matrix result
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          if [ "$TEST_RESULT" != "success" ]; then
+            echo "CI matrix did not succeed (result: $TEST_RESULT)"
+            exit 1
+          fi
