@@ -1,7 +1,7 @@
 """Language-independent taint values and environment operations."""
 
 from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, List, Tuple, Union
+from typing import AbstractSet, Dict, FrozenSet, List, Tuple, Union
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ def join(a: Taint, b: Taint) -> Taint:
     return a | b
 
 
-def neutralize(t: Taint, kinds: Union[FrozenSet[str], str]) -> Taint:
+def neutralize(t: Taint, kinds: Union[AbstractSet[str], str]) -> Taint:
     if kinds == "all":
         normalized = frozenset({"*"})
     elif isinstance(kinds, str):

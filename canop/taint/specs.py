@@ -1,14 +1,17 @@
 """Load and match data-driven taint specifications."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
-import re
 from typing import AbstractSet, FrozenSet, Optional, Protocol, Tuple, Union
 
 
 class SpecContext(Protocol):
-    imports: AbstractSet[str]
-    params: AbstractSet[str]
+    @property
+    def imports(self) -> AbstractSet[str]: ...
+
+    @property
+    def params(self) -> AbstractSet[str]: ...
 
     def resolve(self, dotted: str) -> str: ...
 

@@ -8,16 +8,15 @@ Supports: Python, JavaScript/TypeScript, Java, Go, C#, Ruby, PHP
 Output: structured findings list compatible with SARIF conversion.
 """
 
+import hashlib
+import logging
 import os
 import re
 import time
-import json
-import hashlib
-import logging
-from pathlib import Path
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from dataclasses import dataclass, field, asdict
-from typing import List, Optional, Dict
+from pathlib import Path
+from typing import Dict, List, Optional
 
 logger = logging.getLogger("canop.scanner")
 
@@ -265,16 +264,16 @@ _SEVERITY_WEIGHTS = {
 def calculate_security_score(findings: list, lines_scanned: int) -> dict:
     """
     Calculate a security score (0-100) and letter grade (A+ to F).
-    
+
     Formula:
       penalty = sum(severity_weight * count)
       score = max(0, 100 - penalty)
-    
+
     Weights: CRITICAL=25, HIGH=10, MEDIUM=4, LOW=1, INFO=0
-    
+
     Grades:
       A+ = 100, A = 90-99, B = 80-89, C = 65-79, D = 50-64, F = 0-49
-    
+
     If any CRITICAL exists, score is capped at 49 (F).
     """
     if not findings:

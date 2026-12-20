@@ -3,10 +3,10 @@ import unittest
 from unittest.mock import patch
 
 from canop.taint.cfg import (
-    Block,
     CFG,
-    CFGBuildLimitError,
+    Block,
     CFGBuilder,
+    CFGBuildLimitError,
     Edge,
     verify_cfg,
 )

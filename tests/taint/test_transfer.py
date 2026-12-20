@@ -8,10 +8,8 @@ from canop.taint.specs import SinkSpec, TaintSpecs
 from canop.taint.transfer import (
     TransferContext,
     collect_findings,
-    eval_expr,
     transfer_node,
 )
-
 
 RULES_DIR = Path(__file__).parents[2] / "canop" / "rules"
 SPECS = TaintSpecs.load(RULES_DIR)

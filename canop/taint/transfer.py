@@ -225,6 +225,7 @@ def _module_collection_constants(module: ast.Module) -> Set[str]:
     constants: Set[str] = set()
     bound_names = _module_bound_names(module)
     for statement in module.body:
+        value: Optional[ast.expr]
         if isinstance(statement, ast.Assign):
             targets = statement.targets
             value = statement.value
@@ -232,8 +233,8 @@ def _module_collection_constants(module: ast.Module) -> Set[str]:
             targets = [statement.target]
             value = statement.value
         else:
-            names = _assigned_names(statement)
-            constants.difference_update(names)
+            assigned_names = _assigned_names(statement)
+            constants.difference_update(assigned_names)
             continue
         names = [target.id for target in targets if isinstance(target, ast.Name)]
         if not names:
@@ -970,7 +971,7 @@ def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> 
 def _selected_arguments(spec: SinkSpec, call: ast.Call) -> Sequence[ast.expr]:
     if spec.arg == "any":
         return _call_arguments(call)
-    if spec.arg < len(call.args):
+    if isinstance(spec.arg, int) and spec.arg < len(call.args):
         return (call.args[spec.arg],)
     return ()
 

@@ -1,14 +1,14 @@
-import click
 import json
 import os
-import sys
+
+import click
 from rich.console import Console
-from rich.table import Table
 from rich.panel import Panel
+from rich.progress import Progress, SpinnerColumn, TextColumn
+from rich.table import Table
 from rich.text import Text
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
-from rich.columns import Columns
-from canop.scanner import run_scan, export_sarif
+
+from canop.scanner import export_sarif, run_scan
 
 console = Console()
 
@@ -77,11 +77,11 @@ def cli(ctx):
 @click.option('--verbose', is_flag=True, default=False, help='Show framework and analysis diagnostics')
 def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show_all, limit, taint_mode, taint_engine, verbose):
     """Scan a directory for security vulnerabilities"""
-    
+
     try:
         if taint_engine in {"v2", "both"} and taint_mode != "fast":
             console.print("[yellow]taint engine v2 (beta)[/yellow]")
-        
+
         if changed:
             console.print(f"\n[bold cyan]> Scanning changed files in [white]{os.path.abspath(path)}[/white]...[/bold cyan]\n")
         else:
@@ -138,7 +138,7 @@ def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show
         if results.get('files_skipped_ignore', 0) > 0:
             summary_text.append(f"Ignored       : {results['files_skipped_ignore']} files (.canopignore)\n")
         if results.get('changed_only'):
-            summary_text.append(f"Mode          : changed files only (git diff)\n")
+            summary_text.append("Mode          : changed files only (git diff)\n")
         summary_text.append("\n")
 
         color_map = {"CRITICAL": "bold red", "HIGH": "red", "MEDIUM": "yellow", "LOW": "blue", "INFO": "dim"}
@@ -336,7 +336,7 @@ def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show
                 json.dump(rx_output, f, indent=2)
             console.print(f"[green]Prescriptions saved to {rx_file} ({len(prescriptions)} fixes)[/green]")
         elif rx_file and not findings:
-            console.print(f"[dim]No findings — no prescriptions to export[/dim]")
+            console.print("[dim]No findings — no prescriptions to export[/dim]")
 
         # ── Prescription teaser ─────────────────────────────────────
         if findings and not rx_file:
@@ -354,7 +354,7 @@ def scan(path, sarif_file, json_file, changed, fail_on, min_score, rx_file, show
         if min_score is not None and score < min_score:
             console.print(f"\n[bold red][ERROR] CI FAILED: score {score} < minimum {min_score} (--min-score {min_score})[/bold red]")
             raise SystemExit(1)
-            
+
     except SystemExit:
         raise
     except (OSError, ValueError, RuntimeError) as e:

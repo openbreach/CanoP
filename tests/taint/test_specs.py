@@ -6,7 +6,6 @@ from pathlib import Path
 from canop.taint.python_models import ImportMap
 from canop.taint.specs import TaintSpecError, TaintSpecs
 
-
 RULES_DIR = Path(__file__).parents[2] / "canop" / "rules"
 
 
