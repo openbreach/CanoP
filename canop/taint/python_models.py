@@ -111,12 +111,12 @@ def detect_framework_handler(
         ),
         None,
     )
+    route_param_names: List[str] = []
     if route_decorator is not None:
         name = _decorator_name(route_decorator)
         suffix = name.rsplit(".", 1)[-1]
         if suffix == "route":
             path = _route_path(route_decorator)
-            route_param_names = []
             for match in re.findall(r"<(?:([^<>:/]+):)?([^<>]+)>", path):
                 converter, param_name = match
                 route_param_names.append(param_name)
@@ -126,7 +126,6 @@ def detect_framework_handler(
     positional = [*args.posonlyargs, *args.args]
     named = {arg.arg: arg for arg in positional}
 
-    route_param_names: List[str] = []
     if route_decorator is not None:
         path = _route_path(route_decorator)
         for match in re.findall(r"<(?:([^<>:/]+):)?([^<>]+)>", path):

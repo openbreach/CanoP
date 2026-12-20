@@ -2,19 +2,18 @@
 
 import ast
 import logging
-from pathlib import Path
 import time
+from pathlib import Path
 from typing import List, Optional, Set
 
-from .cfg import CFGBuilder
+from .cfg import CFGBuilder, Edge
 from .guards import refine_edge
 from .python_models import ImportMap, detect_framework_handler, init_handler_env
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
 from .summaries import build_function_summaries
-from .transfer import RawFinding, TransferContext, _node_name, collect_findings, transfer_node
 from .trace import TraceStep, build_trace
-
+from .transfer import RawFinding, TransferContext, _node_name, collect_findings, transfer_node
 
 logger = logging.getLogger("canop.taint.engine")
 _MAX_ANALYSIS_SECONDS = 2.0
@@ -118,6 +117,7 @@ class TaintEngine:
 
             lines = source.splitlines()
             import_map = ImportMap.build(tree)
+            assert self.specs is not None
             summaries = build_function_summaries(
                 tree,
                 self.specs,
@@ -220,7 +220,11 @@ class TaintEngine:
             entry_envs = Solver(
                 cfg,
                 lambda node, env: transfer_node(node, env, context),
-                refine_edge=lambda edge, env: refine_edge(edge, env, context),
+                refine_edge=lambda edge, env: (
+                    refine_edge(edge, env, context)
+                    if isinstance(edge, Edge)
+                    else env
+                ),
                 init_env=init_env,
                 deadline_s=remaining,
             ).solve()

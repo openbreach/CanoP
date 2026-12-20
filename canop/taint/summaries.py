@@ -5,10 +5,10 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, List, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple, Union
 
 from .cfg import CFGBuilder
-from .lattice import CLEAN, Hop, Item, Origin, Taint, join, is_hit, neutralize
+from .lattice import CLEAN, Hop, Item, Origin, Taint, is_hit, join, neutralize
 from .python_models import ImportMap, init_handler_env
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
@@ -22,7 +22,6 @@ from .transfer import (
     map_summary_arguments,
     transfer_node,
 )
-
 
 logger = logging.getLogger("canop.taint.summaries")
 _MAX_SCC_ROUNDS = 5
@@ -84,9 +83,10 @@ class FuncSummary:
     def from_json(
         cls, value: Union[str, Mapping[str, object]]
     ) -> "FuncSummary":
-        payload = json.loads(value) if isinstance(value, str) else value
-        if not isinstance(payload, Mapping):
+        raw = json.loads(value) if isinstance(value, str) else value
+        if not isinstance(raw, Mapping):
             raise ValueError("function summary JSON must contain an object")
+        payload: Mapping[str, Any] = raw
         try:
             return cls(
                 qualname=payload["qualname"],
@@ -124,7 +124,7 @@ def _hop_to_dict(hop: Hop) -> dict:
     }
 
 
-def _hop_from_dict(value: Mapping[str, object]) -> Hop:
+def _hop_from_dict(value: Mapping[str, Any]) -> Hop:
     return Hop(
         int(value["line"]),
         str(value["var"]),
@@ -148,7 +148,7 @@ def _item_to_dict(item: Item) -> dict:
     }
 
 
-def _item_from_dict(value: Mapping[str, object]) -> Item:
+def _item_from_dict(value: Mapping[str, Any]) -> Item:
     origin = value["origin"]
     if not isinstance(origin, Mapping):
         raise ValueError("summary item origin must be an object")
@@ -178,7 +178,7 @@ def _sink_hit_to_dict(hit: SinkHit) -> dict:
     }
 
 
-def _sink_hit_from_dict(value: Mapping[str, object]) -> SinkHit:
+def _sink_hit_from_dict(value: Mapping[str, Any]) -> SinkHit:
     return SinkHit(
         str(value["kind"]),
         str(value["rule_id"]),
@@ -215,7 +215,7 @@ def _sink_hit_key(hit: SinkHit) -> tuple:
 
 @dataclass(frozen=True)
 class _Function:
-    node: ast.AST
+    node: Union[ast.FunctionDef, ast.AsyncFunctionDef]
     qualname: str
     class_qualname: str
 
@@ -300,7 +300,7 @@ def build_function_summaries(
     index = SummaryIndex(
         module, functions, summaries, base_context, qualnames_by_node
     )
-    prepared = {}
+    prepared: Dict[str, Any] = {}
     deadlines = {}
     failed = set()
     for component in _strongly_connected_components(graph):
@@ -368,7 +368,7 @@ def _collect_functions(
         while parent is not None:
             if isinstance(parent, ast.ClassDef):
                 class_parts = []
-                class_parent = parent
+                class_parent: Optional[ast.AST] = parent
                 while class_parent is not None:
                     if isinstance(
                         class_parent,
@@ -406,7 +406,9 @@ def _function_qualname(
     return ".".join((*reversed(enclosing), node.name))
 
 
-def _function_calls(function: ast.AST) -> List[ast.Call]:
+def _function_calls(
+    function: Union[ast.FunctionDef, ast.AsyncFunctionDef],
+) -> List[ast.Call]:
     calls = []
 
     def visit(node: ast.AST) -> None:
@@ -500,7 +502,9 @@ def _strongly_connected_components(graph: Mapping[str, set]) -> List[List[str]]:
     return components
 
 
-def _parameter_layout(function: ast.AST):
+def _parameter_layout(
+    function: Union[ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda],
+):
     args = function.args
     positional = [*args.posonlyargs, *args.args]
     params = [argument.arg for argument in positional]
@@ -631,13 +635,13 @@ def _summarize_function(
         combined_return = join(combined_return, value)
     neutralized_by_parameter: Dict[int, FrozenSet[str]] = {}
     parameter_items: Dict[int, List[Item]] = {}
-    intrinsic = set()
+    intrinsic: Set[Item] = set()
     for item in combined_return:
-        parameter_index = _parameter_index(item.label)
-        if parameter_index is None:
+        maybe_param_index = _parameter_index(item.label)
+        if maybe_param_index is None:
             intrinsic.add(item)
         else:
-            parameter_items.setdefault(parameter_index, []).append(item)
+            parameter_items.setdefault(maybe_param_index, []).append(item)
     for parameter_index, items in parameter_items.items():
         kinds = set(items[0].neutralized)
         for item in items[1:]:

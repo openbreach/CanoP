@@ -9,7 +9,6 @@ from canop.taint.solver import Solver
 from canop.taint.specs import TaintSpecs
 from canop.taint.transfer import TransferContext, transfer_node
 
-
 RULES_DIR = Path(__file__).parents[2] / "canop" / "rules"
 SPECS = TaintSpecs.load(RULES_DIR)
 

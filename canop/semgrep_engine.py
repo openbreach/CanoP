@@ -6,12 +6,11 @@ Falls back gracefully if Semgrep is not installed.
 """
 
 import json
-import os
+import logging
 import shutil
 import subprocess
-import logging
 from pathlib import Path
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("canop.semgrep")
 

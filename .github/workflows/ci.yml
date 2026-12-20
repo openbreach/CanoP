@@ -44,17 +44,40 @@ jobs:
       - name: Scan repository
         run: python -m canop.cli scan . --fail-on CRITICAL
 
+  lint:
+    name: lint
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dev tools
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
+
+      - name: Run ruff check
+        run: ruff check .
+
+      - name: Run mypy
+        run: mypy
+
   ci-pass:
     name: ci-pass
     runs-on: ubuntu-22.04
-    needs: test
+    needs: [test, lint]
     if: always()
     steps:
-      - name: Check test matrix result
+      - name: Check CI job results
         env:
           TEST_RESULT: ${{ needs.test.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
         run: |
-          if [ "$TEST_RESULT" != "success" ]; then
-            echo "CI matrix did not succeed (result: $TEST_RESULT)"
+          if [ "$TEST_RESULT" != "success" ] || [ "$LINT_RESULT" != "success" ]; then
+            echo "CI failed (test: $TEST_RESULT, lint: $LINT_RESULT)"
             exit 1
           fi

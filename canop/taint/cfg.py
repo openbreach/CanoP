@@ -94,17 +94,23 @@ class CFGBuilder:
         func_or_module_body: Union[ast.AST, Sequence[ast.stmt]],
     ) -> CFG:
         self._deadline = time.monotonic() + _MAX_BUILD_SECONDS
+        func: ast.AST
         if isinstance(func_or_module_body, ast.Module):
             func = func_or_module_body
-            body = func.body
+            body = func_or_module_body.body
         elif isinstance(
             func_or_module_body, (ast.FunctionDef, ast.AsyncFunctionDef)
         ):
             func = func_or_module_body
-            body = func.body
+            body = func_or_module_body.body
         elif isinstance(func_or_module_body, ast.Lambda):
             func = func_or_module_body
-            body = [ast.copy_location(ast.Expr(value=func.body), func.body)]
+            body = [
+                ast.copy_location(
+                    ast.Expr(value=func_or_module_body.body),
+                    func_or_module_body.body,
+                )
+            ]
         elif isinstance(func_or_module_body, (list, tuple)):
             body = list(func_or_module_body)
             func = ast.Module(body=body, type_ignores=[])
@@ -307,7 +313,10 @@ class CFGBuilder:
         return self._keep_join_if_reachable(after)
 
     def _build_try(
-        self, statement: Union[ast.Try, ast.AST], current: int, context: _Context
+        self,
+        statement: Union[ast.Try, ast.TryStar],
+        current: int,
+        context: _Context,
     ) -> Optional[int]:
         final_frame: Optional[_FinallyFrame] = None
         finalizers = context.finalizers
@@ -337,22 +346,22 @@ class CFGBuilder:
         )
 
         try_tail = self._build_sequence(statement.body, body_entry, body_context)
-        for handler in body_context.handlers:
+        for handler_target in body_context.handlers:
             self._route_transfer(
                 try_start,
-                handler.entry,
-                handler.finalizers,
+                handler_target.entry,
+                handler_target.finalizers,
                 body_context,
                 "except",
             )
         if try_tail is not None:
             try_end = self._new_block()
             self._add_edge(try_tail, try_end, "fall")
-            for handler in body_context.handlers:
+            for handler_target in body_context.handlers:
                 self._route_transfer(
                     try_end,
-                    handler.entry,
-                    handler.finalizers,
+                    handler_target.entry,
+                    handler_target.finalizers,
                     body_context,
                     "except",
                 )
@@ -392,7 +401,7 @@ class CFGBuilder:
         return true_entry
 
     def _build_match(
-        self, statement: ast.AST, current: int, context: _Context
+        self, statement: ast.Match, current: int, context: _Context
     ) -> Optional[int]:
         cases = statement.cases
         if not cases:

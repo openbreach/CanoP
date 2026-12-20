@@ -6,7 +6,6 @@ from canop.taint.cfg import CFGBuilder
 from canop.taint.lattice import CLEAN, Item, Origin, neutralize
 from canop.taint.solver import AnalysisBudgetExceeded, Solver, run_nodes
 
-
 SOURCE_TAINT = frozenset(
     {Item("HTTP_REQUEST", Origin("request", "http", 1, 0), frozenset())}
 )

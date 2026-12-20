@@ -9,11 +9,10 @@ from .lattice import Env, Hop, extend_trace, neutralize
 from .transfer import (
     TransferContext,
     _access_path,
-    _is_literal_collection,
     _is_descendant,
+    _is_literal_collection,
     _path_parts,
 )
-
 
 _SAFE_FULLMATCH = re.compile(r"^\^?\[[A-Za-z0-9_\\\- ]+\][+*]?\$?$")
 _VALIDATED_KINDS = frozenset({"sql", "cmd", "path", "xss"})
@@ -34,14 +33,19 @@ def _has_constant_collection(node: ast.AST, ctx: TransferContext) -> bool:
 
 
 def _type_names(node: ast.AST) -> Optional[Tuple[str, ...]]:
-    names = (node.elts if isinstance(node, ast.Tuple) else (node,))
-    if not names or any(
-        not isinstance(name, ast.Name)
-        or name.id not in {"int", "float", "bool"}
-        for name in names
-    ):
+    nodes = node.elts if isinstance(node, ast.Tuple) else (node,)
+    if not nodes:
         return None
-    return tuple(name.id for name in names)
+    names: list[str] = []
+    for item in nodes:
+        if not isinstance(item, ast.Name) or item.id not in {
+            "int",
+            "float",
+            "bool",
+        }:
+            return None
+        names.append(item.id)
+    return tuple(names)
 
 
 def _is_builtin_name(name: str, ctx: TransferContext) -> bool:
