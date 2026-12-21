@@ -71,6 +71,8 @@ V2 remains opt-in until its release benchmarks pass. The current smoke suite and
 
 ## CI and Reports
 
+CI tests Python 3.11 through 3.15 on Ubuntu, and Python 3.11 and 3.15 on Windows and macOS.
+
 ```bash
 canop scan . --fail-on HIGH
 canop scan . --min-score 85
