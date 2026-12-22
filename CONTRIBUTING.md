@@ -45,6 +45,14 @@ If you'd like to contribute to the core CLI engine (`canop/`):
 4. Ensure the tool does not crash and remains an offline-first dependency.
 5. Run `python -m unittest discover -s tests -v` before opening a pull request.
 
+To inspect line and branch coverage, install the development dependencies with
+`python -m pip install -r requirements-dev.txt`, then run:
+
+```sh
+python -m coverage run -m unittest discover -s tests -v
+python -m coverage report --fail-under=80
+```
+
 ## Submitting Pull Requests
 
 - Keep PRs focused on a single feature or rule group.

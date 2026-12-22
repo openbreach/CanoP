@@ -20,6 +20,13 @@ files = ["canop/taint"]
 follow_imports = "silent"
 warn_unused_ignores = true
 
+[tool.coverage.run]
+branch = true
+source = ["canop"]
+
+[tool.coverage.report]
+show_missing = true
+
 [[tool.mypy.overrides]]
 module = ["yaml"]
 ignore_missing_imports = true
