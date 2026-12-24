@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Set
 
+from ..ignore import _is_ignored, _load_ignore_patterns
 from .cfg import CFGBuilder, Edge
 from .guards import refine_edge
 from .python_models import ImportMap, detect_framework_handler, init_handler_env
@@ -87,8 +88,6 @@ class TaintEngine:
 
         self.framework_handler_count = 0
         root = Path(root).resolve()
-        from canop.scanner import _is_ignored, _load_ignore_patterns
-
         ignore_patterns = _load_ignore_patterns(root)
         changed = (
             None

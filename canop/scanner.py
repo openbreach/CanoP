@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from canop.ignore import _is_ignored, _load_ignore_patterns
+
 logger = logging.getLogger("canop.scanner")
 
 # ───────────────────────────── data models ──────────────────────────────
@@ -174,40 +176,6 @@ SKIP_DIRS = {
 }
 
 MAX_FILE_SIZE = 1_048_576  # 1 MB — skip huge generated files
-
-# ───────────────────────────── .canopignore ────────────────────────────
-
-def _load_ignore_patterns(scan_root: Path) -> list:
-    """
-    Load glob patterns from .canopignore (same syntax as .gitignore).
-    Returns a list of compiled patterns.
-    """
-    ignore_file = scan_root / ".canopignore"
-    patterns = []
-    if ignore_file.exists():
-        try:
-            for raw_line in ignore_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-                line = raw_line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                patterns.append(line)
-        except OSError:
-            pass
-    return patterns
-
-
-def _is_ignored(rel_path: str, patterns: list) -> bool:
-    """Check if a relative path matches any .canopignore pattern."""
-    from fnmatch import fnmatch
-    rel_posix = rel_path.replace("\\", "/")
-    for pat in patterns:
-        if fnmatch(rel_posix, pat) or fnmatch(rel_posix, f"**/{pat}"):
-            return True
-        # Also check if any path component matches a directory pattern
-        if pat.endswith("/") and any(fnmatch(part, pat.rstrip("/")) for part in rel_posix.split("/")):
-            return True
-    return False
-
 
 # ───────────────────────────── inline ignore ───────────────────────────
 
