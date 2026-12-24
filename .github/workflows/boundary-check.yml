@@ -1,0 +1,25 @@
+name: Boundary check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  taint-import-boundary:
+    name: Taint core import boundary
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check taint-core imports
+        run: python tools/check_boundaries.py

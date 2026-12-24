@@ -109,9 +109,11 @@ git clone https://github.com/openbreach/CanoP.git canop
 cd canop
 pip install -e .
 python -m unittest discover -s tests -v
+python tools/check_boundaries.py
 ```
 
 Rules use Semgrep YAML format and live in `canop/rules/*.yml`; see [`CONTRIBUTING.md`](CONTRIBUTING.md) to add or update rules.
+The boundary check keeps `canop/taint` independent of Rich and CanoP CLI, scanner, and UI modules.
 
 ## Support
 

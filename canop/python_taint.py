@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
+from .ignore import _is_ignored, _load_ignore_patterns
+
 
 @dataclass
 class TaintState:
@@ -171,7 +173,6 @@ def _merge_state(*states: Optional[TaintState]) -> TaintState:
 class PythonTaintAnalyzer:
     def analyze_files(self, root: Path, changed_files: Optional[Set[str]] = None) -> List[dict]:
         findings: List[dict] = []
-        from canop.scanner import _is_ignored, _load_ignore_patterns
 
         ignore_patterns = _load_ignore_patterns(root)
         for path in sorted(root.rglob("*.py")):
