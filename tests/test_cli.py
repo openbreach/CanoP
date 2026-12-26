@@ -106,8 +106,11 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(unstyle(result.output).count("taint engine v2 (beta)"), 1)
         self.assertEqual(
-            [finding["engine"] for finding in report["findings"]
-             if finding["rule_id"] == "CANOP-TAINT-CODE-INJECTION"],
+            [
+                finding["engine"]
+                for finding in report["findings"]
+                if finding["rule_id"] == "CANOP-TAINT-CODE-INJECTION"
+            ],
             ["taint-v2"],
         )
 
@@ -172,9 +175,7 @@ class CliTests(unittest.TestCase):
             report = json.loads(output.read_text(encoding="utf-8"))
 
         v2_paths = {
-            finding["path"]
-            for finding in report["findings"]
-            if finding["engine"] == "taint-v2"
+            finding["path"] for finding in report["findings"] if finding["engine"] == "taint-v2"
         }
         self.assertEqual(v2_paths, {"changed.py"})
 
@@ -203,9 +204,7 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("taint engine v2 (beta)", unstyle(result.output))
         self.assertNotIn("Engine", unstyle(result.output))
         self.assertNotIn("Python taint", unstyle(result.output))
-        self.assertFalse(
-            any(finding["engine"] == "taint-v2" for finding in report["findings"])
-        )
+        self.assertFalse(any(finding["engine"] == "taint-v2" for finding in report["findings"]))
 
 
 if __name__ == "__main__":

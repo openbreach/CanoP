@@ -142,10 +142,13 @@ def run_semgrep_scan(
     cmd = [
         "semgrep",
         "--json",
-        "--config", rules_path,
+        "--config",
+        rules_path,
         "--no-git-ignore",  # We handle ignoring ourselves via .canopignore
-        "--timeout", "30",  # Per-rule timeout
-        "--max-target-bytes", "1048576",  # 1MB, same as regex engine
+        "--timeout",
+        "30",  # Per-rule timeout
+        "--max-target-bytes",
+        "1048576",  # 1MB, same as regex engine
         "--quiet",  # Suppress banner/progress
     ]
 
@@ -168,7 +171,10 @@ def run_semgrep_scan(
         # Semgrep exits 0 on success (even with findings), 1 on errors
         output = result.stdout
         if not output:
-            logger.debug("Semgrep produced no output (stderr: %s)", result.stderr[:500] if result.stderr else "")
+            logger.debug(
+                "Semgrep produced no output (stderr: %s)",
+                result.stderr[:500] if result.stderr else "",
+            )
             return {
                 "findings": [],
                 "files_scanned": 0,

@@ -62,27 +62,20 @@ class FuncSummary:
             "kwargs_index": self.kwargs_index,
             "conservative": self.conservative,
             "param_to_return": {
-                str(index): sorted(kinds)
-                for index, kinds in sorted(self.param_to_return.items())
+                str(index): sorted(kinds) for index, kinds in sorted(self.param_to_return.items())
             },
             "intrinsic_return": [
-                _item_to_dict(item)
-                for item in sorted(self.intrinsic_return, key=_item_key)
+                _item_to_dict(item) for item in sorted(self.intrinsic_return, key=_item_key)
             ],
             "param_to_sink": {
-                str(index): [
-                    _sink_hit_to_dict(hit)
-                    for hit in sorted(hits, key=_sink_hit_key)
-                ]
+                str(index): [_sink_hit_to_dict(hit) for hit in sorted(hits, key=_sink_hit_key)]
                 for index, hits in sorted(self.param_to_sink.items())
             },
         }
         return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
     @classmethod
-    def from_json(
-        cls, value: Union[str, Mapping[str, object]]
-    ) -> "FuncSummary":
+    def from_json(cls, value: Union[str, Mapping[str, object]]) -> "FuncSummary":
         raw = json.loads(value) if isinstance(value, str) else value
         if not isinstance(raw, Mapping):
             raise ValueError("function summary JSON must contain an object")
@@ -97,13 +90,10 @@ class FuncSummary:
                     for index, kinds in payload["param_to_return"].items()
                 },
                 intrinsic_return=frozenset(
-                    _item_from_dict(item)
-                    for item in payload["intrinsic_return"]
+                    _item_from_dict(item) for item in payload["intrinsic_return"]
                 ),
                 param_to_sink={
-                    int(index): [
-                        _sink_hit_from_dict(hit) for hit in hits
-                    ]
+                    int(index): [_sink_hit_from_dict(hit) for hit in hits]
                     for index, hits in payload["param_to_sink"].items()
                 },
                 positional_count=payload.get("positional_count", 0),
@@ -256,10 +246,7 @@ class SummaryIndex:
             return None
 
         parts = caller.split(".") if caller else []
-        candidates = [
-            ".".join((*parts[:depth], dotted))
-            for depth in range(len(parts), 0, -1)
-        ]
+        candidates = [".".join((*parts[:depth], dotted)) for depth in range(len(parts), 0, -1)]
         candidates.append(dotted)
         for candidate in candidates:
             summary = self.summaries.get(candidate)
@@ -289,17 +276,12 @@ def build_function_summaries(
         name: {
             summary_name
             for call in _function_calls(function.node)
-            if (summary_name := _resolve_function_name(call, name, functions))
-            is not None
+            if (summary_name := _resolve_function_name(call, name, functions)) is not None
         }
         for name, function in functions.items()
     }
-    summaries = {
-        name: _empty_summary(function) for name, function in functions.items()
-    }
-    index = SummaryIndex(
-        module, functions, summaries, base_context, qualnames_by_node
-    )
+    summaries = {name: _empty_summary(function) for name, function in functions.items()}
+    index = SummaryIndex(module, functions, summaries, base_context, qualnames_by_node)
     prepared: Dict[str, Any] = {}
     deadlines = {}
     failed = set()
@@ -398,9 +380,7 @@ def _function_qualname(
     enclosing = []
     parent = parents.get(node)
     while parent is not None:
-        if isinstance(
-            parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-        ):
+        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             enclosing.append(parent.name)
         parent = parents.get(parent)
     return ".".join((*reversed(enclosing), node.name))
@@ -521,9 +501,7 @@ def _parameter_layout(
 
 
 def _empty_summary(function: _Function) -> FuncSummary:
-    params, positional_count, varargs_index, kwargs_index = _parameter_layout(
-        function.node
-    )
+    params, positional_count, varargs_index, kwargs_index = _parameter_layout(function.node)
     return FuncSummary(
         function.qualname,
         params,
@@ -539,9 +517,7 @@ def _empty_summary(function: _Function) -> FuncSummary:
 
 def _conservative_summary(function: _Function) -> FuncSummary:
     summary = _empty_summary(function)
-    summary.param_to_return = {
-        index: frozenset() for index in range(len(summary.params))
-    }
+    summary.param_to_return = {index: frozenset() for index in range(len(summary.params))}
     summary.conservative = True
     return summary
 
@@ -582,9 +558,7 @@ def _summarize_function(
     summary = _empty_summary(function)
     cached = prepared.get(function.qualname)
     if cached is None:
-        context = TransferContext.from_module(
-            module, node, base_context=base_context
-        )
+        context = TransferContext.from_module(module, node, base_context=base_context)
         context.summary_resolver = index.resolver_for(function.qualname)
         symbolic_env = {}
         for parameter_index, name in enumerate(summary.params):
@@ -623,9 +597,7 @@ def _summarize_function(
         for cfg_node in cfg.blocks[block_id].nodes:
             for call in _walk_calls(cfg_node.ast, env, context):
                 _record_direct_sink_hits(call, env, context, sink_hits)
-                _record_summary_sink_hits(
-                    call, env, context, sink_hits
-                )
+                _record_summary_sink_hits(call, env, context, sink_hits)
             if isinstance(cfg_node.ast, ast.Return) and cfg_node.ast.value:
                 return_values.append(eval_expr(cfg_node.ast.value, env, context))
             transfer_node(cfg_node, env, context)

@@ -45,20 +45,14 @@ class PythonModelsTests(unittest.TestCase):
     def test_django_function_and_class_based_request_sources(self):
         cases = (
             "def view(request):\n    eval(request.GET.get('q'))\n",
-            "class View:\n"
-            "    def post(self, request):\n"
-            "        eval(request.body)\n",
+            "class View:\n    def post(self, request):\n        eval(request.body)\n",
         )
         for source in cases:
             with self.subTest(source=source):
                 self.assertEqual(len(self.analyze(source)), 1)
 
     def test_comprehension_propagates_and_does_not_leak(self):
-        source = (
-            "def f():\n"
-            "    values = [item for item in [input()]]\n"
-            "    eval(values)\n"
-        )
+        source = "def f():\n    values = [item for item in [input()]]\n    eval(values)\n"
         self.assertEqual(len(self.analyze(source)), 1)
 
         leak = "def f():\n    [item for item in [input()]]\n    eval(item)\n"
@@ -66,12 +60,8 @@ class PythonModelsTests(unittest.TestCase):
 
     def test_dict_comprehension_joins_key_and_value(self):
         cases = (
-            "def f():\n"
-            "    values = {input(): 'safe' for item in [1]}\n"
-            "    eval(values)\n",
-            "def f():\n"
-            "    values = {'safe': input() for item in [1]}\n"
-            "    eval(values)\n",
+            "def f():\n    values = {input(): 'safe' for item in [1]}\n    eval(values)\n",
+            "def f():\n    values = {'safe': input() for item in [1]}\n    eval(values)\n",
         )
         for source in cases:
             with self.subTest(source=source):
@@ -86,24 +76,12 @@ class PythonModelsTests(unittest.TestCase):
         self.assertEqual(self.analyze(source), [])
 
     def test_context_manager_models_open_and_tainted_context(self):
-        open_source = (
-            "def f():\n"
-            "    with open(input()) as handle:\n"
-            "        eval(handle.read())\n"
-        )
-        tainted_cm = (
-            "def f():\n"
-            "    with tainted_cm(input()) as value:\n"
-            "        eval(value)\n"
-        )
+        open_source = "def f():\n    with open(input()) as handle:\n        eval(handle.read())\n"
+        tainted_cm = "def f():\n    with tainted_cm(input()) as value:\n        eval(value)\n"
         self.assertEqual(len(self.analyze(open_source)), 1)
         self.assertEqual(len(self.analyze(tainted_cm)), 1)
 
-        read_clean = (
-            "def f():\n"
-            "    with open(input()) as handle:\n"
-            "        eval(handle.read())\n"
-        )
+        read_clean = "def f():\n    with open(input()) as handle:\n        eval(handle.read())\n"
         findings = self.analyze(read_clean)
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["rule_id"], "py.open")

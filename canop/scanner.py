@@ -24,15 +24,16 @@ logger = logging.getLogger("canop.scanner")
 
 # ───────────────────────────── data models ──────────────────────────────
 
+
 @dataclass
 class Finding:
     rule_id: str
     path: str
     line: int
     col: int
-    severity: str          # CRITICAL | HIGH | MEDIUM | LOW | INFO
-    confidence: str        # HIGH | MEDIUM | LOW
-    category: str          # e.g. "injection", "crypto", "secrets"
+    severity: str  # CRITICAL | HIGH | MEDIUM | LOW | INFO
+    confidence: str  # HIGH | MEDIUM | LOW
+    category: str  # e.g. "injection", "crypto", "secrets"
     message: str
     snippet: str = ""
     cwe: Optional[str] = None
@@ -44,6 +45,7 @@ class Finding:
     engine: str = "regex"
     taint_mode: Optional[str] = None
 
+
 @dataclass
 class ScanSummary:
     scan_id: str
@@ -53,9 +55,10 @@ class ScanSummary:
     lines_scanned: int
     duration_ms: int
     findings: List[Finding] = field(default_factory=list)
-    severity_counts: dict = field(default_factory=lambda: {
-        "CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0
-    })
+    severity_counts: dict = field(
+        default_factory=lambda: {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
+    )
+
 
 # ───────────────────────────── rule engine ──────────────────────────────
 # All rules are defined in Semgrep YAML format in canop/rules/*.yml
@@ -134,23 +137,23 @@ def _load_rules_from_yaml() -> list:
                 if isinstance(msg, str):
                     msg = " ".join(msg.split())
 
-                rules.append({
-                    "id": rule_id,
-                    "pattern": pattern,
-                    "severity": severity,
-                    "confidence": meta.get("confidence", "MEDIUM"),
-                    "category": category,
-                    "langs": langs,
-                    "message": msg,
-                    "cwe": meta.get("cwe"),
-                    "fix": meta.get("fix"),
-                    "prescription": meta.get("prescription"),
-                    # Credentials are usually quoted string values, including
-                    # when they are accidentally left in comments.
-                    "skip_in_strings": meta.get(
-                        "skip_in_strings", category != "secrets"
-                    ),
-                })
+                rules.append(
+                    {
+                        "id": rule_id,
+                        "pattern": pattern,
+                        "severity": severity,
+                        "confidence": meta.get("confidence", "MEDIUM"),
+                        "category": category,
+                        "langs": langs,
+                        "message": msg,
+                        "cwe": meta.get("cwe"),
+                        "fix": meta.get("fix"),
+                        "prescription": meta.get("prescription"),
+                        # Credentials are usually quoted string values, including
+                        # when they are accidentally left in comments.
+                        "skip_in_strings": meta.get("skip_in_strings", category != "secrets"),
+                    }
+                )
         except Exception as exc:
             logger.debug("Failed to load %s: %s", yml_file.name, exc)
 
@@ -163,16 +166,48 @@ _RULES = _load_rules_from_yaml()
 
 # ── File extensions to scan ────────────────────────────────────────────
 SCANNABLE_EXTENSIONS = {
-    ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rb",
-    ".cs", ".php", ".html", ".env", ".yml", ".yaml", ".json",
-    ".toml", ".cfg", ".ini", ".sh", ".bash",
+    ".py",
+    ".js",
+    ".ts",
+    ".jsx",
+    ".tsx",
+    ".java",
+    ".go",
+    ".rb",
+    ".cs",
+    ".php",
+    ".html",
+    ".env",
+    ".yml",
+    ".yaml",
+    ".json",
+    ".toml",
+    ".cfg",
+    ".ini",
+    ".sh",
+    ".bash",
 }
 
 SKIP_DIRS = {
-    "node_modules", ".git", "__pycache__", ".venv", "venv",
-    "env", ".tox", ".mypy_cache", ".pytest_cache", "dist",
-    "build", ".next", ".nuxt", "target", "bin", "obj",
-    ".idea", ".vscode", "vendor",
+    "node_modules",
+    ".git",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "env",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    "target",
+    "bin",
+    "obj",
+    ".idea",
+    ".vscode",
+    "vendor",
 }
 
 MAX_FILE_SIZE = 1_048_576  # 1 MB — skip huge generated files
@@ -189,12 +224,14 @@ def _line_has_ignore_marker(line: str) -> bool:
 
 # ───────────────────────────── git diff ────────────────────────────────
 
+
 def _get_changed_files(scan_root: Path) -> Optional[set]:
     """
     Return the set of files changed relative to HEAD (staged + unstaged + untracked).
     Returns None if not a git repo or git is unavailable.
     """
     import subprocess as _sp
+
     try:
         # Changed (staged + unstaged)
         diff_out = _sp.check_output(
@@ -229,6 +266,7 @@ _SEVERITY_WEIGHTS = {
     "INFO": 0,
 }
 
+
 def calculate_security_score(findings: list, lines_scanned: int) -> dict:
     """
     Calculate a security score (0-100) and letter grade (A+ to F).
@@ -249,13 +287,10 @@ def calculate_security_score(findings: list, lines_scanned: int) -> dict:
 
     severity_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
     for f in findings:
-        sev = f.severity if hasattr(f, 'severity') else f.get('severity', 'INFO')
+        sev = f.severity if hasattr(f, "severity") else f.get("severity", "INFO")
         severity_counts[sev] = severity_counts.get(sev, 0) + 1
 
-    penalty = sum(
-        _SEVERITY_WEIGHTS.get(sev, 0) * count
-        for sev, count in severity_counts.items()
-    )
+    penalty = sum(_SEVERITY_WEIGHTS.get(sev, 0) * count for sev, count in severity_counts.items())
     score = max(0, 100 - penalty)
 
     # CRITICAL findings cap the score at F
@@ -278,7 +313,9 @@ def calculate_security_score(findings: list, lines_scanned: int) -> dict:
 
     return {"score": score, "grade": grade}
 
+
 # ───────────────────────────── scanner ─────────────────────────────────
+
 
 def _is_comment(line: str, ext: str) -> bool:
     """
@@ -316,10 +353,10 @@ def _match_is_in_string(line: str, match_start: int, ext: str = "") -> bool:
     i = 0
     while i < match_start and i < len(line):
         ch = line[i]
-        if ch == '\\' and not in_backtick:
+        if ch == "\\" and not in_backtick:
             i += 2  # skip escaped character
             continue
-        if ch == '`':
+        if ch == "`":
             in_backtick = not in_backtick
         elif ch == '"' and not in_single and not in_backtick:
             in_double = not in_double
@@ -339,10 +376,17 @@ def _get_snippet(lines: list, line_idx: int, context: int = 1) -> str:
 # ─────────────────────── language breakdown helper ─────────────────────
 
 _EXT_TO_LANG: Dict[str, str] = {
-    ".py": "python", ".js": "javascript", ".ts": "typescript",
-    ".jsx": "javascript", ".tsx": "typescript",
-    ".java": "java", ".go": "go", ".rb": "ruby",
-    ".cs": "csharp", ".php": "php", ".html": "html",
+    ".py": "python",
+    ".js": "javascript",
+    ".ts": "typescript",
+    ".jsx": "javascript",
+    ".tsx": "typescript",
+    ".java": "java",
+    ".go": "go",
+    ".rb": "ruby",
+    ".cs": "csharp",
+    ".php": "php",
+    ".html": "html",
 }
 
 
@@ -462,14 +506,10 @@ def run_scan(
 
             if taint_engine == "both":
                 merged = {
-                    (item["rule_id"], item["path"], item["line"]): item
-                    for item in legacy_findings
+                    (item["rule_id"], item["path"], item["line"]): item for item in legacy_findings
                 }
                 merged.update(
-                    {
-                        (item["rule_id"], item["path"], item["line"]): item
-                        for item in v2_findings
-                    }
+                    {(item["rule_id"], item["path"], item["line"]): item for item in v2_findings}
                 )
                 taint_findings = list(merged.values())
             elif taint_engine == "v2":
@@ -479,35 +519,33 @@ def run_scan(
 
             for taint_finding in taint_findings:
                 taint_finding["taint_mode"] = taint_mode
-                findings.append(Finding(
-                    rule_id=taint_finding["rule_id"],
-                    path=taint_finding["path"],
-                    line=taint_finding["line"],
-                    col=taint_finding["col"],
-                    severity=taint_finding["severity"],
-                    confidence=taint_finding["confidence"],
-                    category=taint_finding["category"],
-                    message=taint_finding["message"],
-                    snippet=taint_finding["snippet"],
-                    cwe=taint_finding["cwe"],
-                    fix_hint=taint_finding["fix_hint"],
-                    source=taint_finding["source"],
-                    sink=taint_finding["sink"],
-                    trace=taint_finding["trace"],
-                    engine=taint_finding["engine"],
-                    taint_mode=taint_mode,
-                ))
+                findings.append(
+                    Finding(
+                        rule_id=taint_finding["rule_id"],
+                        path=taint_finding["path"],
+                        line=taint_finding["line"],
+                        col=taint_finding["col"],
+                        severity=taint_finding["severity"],
+                        confidence=taint_finding["confidence"],
+                        category=taint_finding["category"],
+                        message=taint_finding["message"],
+                        snippet=taint_finding["snippet"],
+                        cwe=taint_finding["cwe"],
+                        fix_hint=taint_finding["fix_hint"],
+                        source=taint_finding["source"],
+                        sink=taint_finding["sink"],
+                        trace=taint_finding["trace"],
+                        engine=taint_finding["engine"],
+                        taint_mode=taint_mode,
+                    )
+                )
             if taint_findings:
                 suffix = {
                     "legacy": "taint",
                     "v2": "taint-v2",
                     "both": "taint+taint-v2",
                 }[taint_engine]
-                engine_used = (
-                    f"semgrep+{suffix}"
-                    if engine_used == "semgrep+ast"
-                    else suffix
-                )
+                engine_used = f"semgrep+{suffix}" if engine_used == "semgrep+ast" else suffix
         except (OSError, RuntimeError, ValueError, SyntaxError) as exc:
             logger.warning("Python taint analysis failed: %s", exc)
 
@@ -515,10 +553,12 @@ def run_scan(
     compiled_rules = []
     for rule in _RULES:
         try:
-            compiled_rules.append({
-                **rule,
-                "_re": re.compile(rule["pattern"]),
-            })
+            compiled_rules.append(
+                {
+                    **rule,
+                    "_re": re.compile(rule["pattern"]),
+                }
+            )
         except re.error:
             continue  # skip malformed patterns
 
@@ -580,8 +620,9 @@ def run_scan(
                     if m:
                         # Skip false positives: pattern matched inside a
                         # string literal (e.g. print("eval() is bad"))
-                        if rule.get("skip_in_strings", True) and \
-                                _match_is_in_string(line, m.start(), ext):
+                        if rule.get("skip_in_strings", True) and _match_is_in_string(
+                            line, m.start(), ext
+                        ):
                             continue
 
                         # Skip if Semgrep already found something at this location
@@ -589,20 +630,22 @@ def run_scan(
                         if (norm_path, idx) in semgrep_finding_keys:
                             continue
 
-                        findings.append(Finding(
-                            rule_id=rule["id"],
-                            path=rel_path,
-                            line=idx,
-                            col=m.start() + 1,
-                            severity=rule["severity"],
-                            confidence=rule["confidence"],
-                            category=rule["category"],
-                            message=rule["message"],
-                            snippet=_get_snippet(file_lines, idx - 1),
-                            cwe=rule.get("cwe"),
-                            fix_hint=rule.get("fix"),
-                            prescription=rule.get("prescription"),
-                        ))
+                        findings.append(
+                            Finding(
+                                rule_id=rule["id"],
+                                path=rel_path,
+                                line=idx,
+                                col=m.start() + 1,
+                                severity=rule["severity"],
+                                confidence=rule["confidence"],
+                                category=rule["category"],
+                                message=rule["message"],
+                                snippet=_get_snippet(file_lines, idx - 1),
+                                cwe=rule.get("cwe"),
+                                fix_hint=rule.get("fix"),
+                                prescription=rule.get("prescription"),
+                            )
+                        )
 
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
@@ -689,10 +732,12 @@ def export_sarif(scan_result: dict) -> dict:
                 "properties": {"severity": f["severity"]},
             }
             if f.get("cwe"):
-                rules[rid]["relationships"] = [{
-                    "target": {"id": f["cwe"], "toolComponent": {"name": "CWE"}},
-                    "kinds": ["superset"],
-                }]
+                rules[rid]["relationships"] = [
+                    {
+                        "target": {"id": f["cwe"], "toolComponent": {"name": "CWE"}},
+                        "kinds": ["superset"],
+                    }
+                ]
             properties = {
                 "severity": f["severity"],
                 "confidence": f.get("confidence"),
@@ -705,7 +750,13 @@ def export_sarif(scan_result: dict) -> dict:
             if f.get("trace"):
                 properties["trace"] = f["trace"]
 
-        level_map = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning", "LOW": "note", "INFO": "note"}
+        level_map = {
+            "CRITICAL": "error",
+            "HIGH": "error",
+            "MEDIUM": "warning",
+            "LOW": "note",
+            "INFO": "note",
+        }
 
         result = {
             "ruleId": rid,
@@ -719,12 +770,14 @@ def export_sarif(scan_result: dict) -> dict:
                 "trace": f.get("trace", []),
                 "taintMode": f.get("taint_mode"),
             },
-            "locations": [{
-                "physicalLocation": {
-                    "artifactLocation": {"uri": f["path"]},
-                    "region": {"startLine": f["line"], "startColumn": f["col"]},
+            "locations": [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": f["path"]},
+                        "region": {"startLine": f["line"], "startColumn": f["col"]},
+                    }
                 }
-            }],
+            ],
         }
         if f.get("engine") == "taint-v2" and f.get("trace"):
             thread_locations = []
@@ -738,26 +791,24 @@ def export_sarif(scan_result: dict) -> dict:
                         "artifactLocation": {"uri": f["path"]},
                         "region": region,
                     }
-                thread_locations.append(
-                    {"location": location}
-                )
-            result["codeFlows"] = [
-                {"threadFlows": [{"locations": thread_locations}]}
-            ]
+                thread_locations.append({"location": location})
+            result["codeFlows"] = [{"threadFlows": [{"locations": thread_locations}]}]
         results.append(result)
 
     return {
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{
-            "tool": {
-                "driver": {
-                    "name": "CanoP",
-                    "version": "0.3.5",
-                    "informationUri": "https://github.com/openbreach/CanoP",
-                    "rules": list(rules.values()),
-                }
-            },
-            "results": results,
-        }],
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "CanoP",
+                        "version": "0.3.5",
+                        "informationUri": "https://github.com/openbreach/CanoP",
+                        "rules": list(rules.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
     }

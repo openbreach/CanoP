@@ -107,9 +107,7 @@ def _locations_from_findings(
             candidate = base_root / candidate
         candidate = candidate.resolve()
         if candidate in case_paths:
-            locations[candidate][
-                (int(finding["line"]), finding["rule_id"])
-            ] += 1
+            locations[candidate][(int(finding["line"]), finding["rule_id"])] += 1
     return locations
 
 
@@ -129,9 +127,7 @@ def _run_engine(engine: str, cases: list[Case], scan_root: Path) -> EngineRun:
     env = os.environ.copy()
     existing_pythonpath = env.get("PYTHONPATH")
     env["PYTHONPATH"] = (
-        str(ROOT)
-        if not existing_pythonpath
-        else str(ROOT) + os.pathsep + existing_pythonpath
+        str(ROOT) if not existing_pythonpath else str(ROOT) + os.pathsep + existing_pythonpath
     )
     started = time.perf_counter()
     result = subprocess.run(
@@ -145,15 +141,11 @@ def _run_engine(engine: str, cases: list[Case], scan_root: Path) -> EngineRun:
     )
     elapsed = time.perf_counter() - started
     if result.returncode != 0:
-        raise RuntimeError(
-            f"{engine} exited {result.returncode}: {result.stderr.strip()}"
-        )
+        raise RuntimeError(f"{engine} exited {result.returncode}: {result.stderr.strip()}")
     try:
         findings = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
-        raise RuntimeError(
-            f"{engine} returned invalid JSON: {result.stdout[-2000:]}"
-        ) from exc
+        raise RuntimeError(f"{engine} returned invalid JSON: {result.stdout[-2000:]}") from exc
     return EngineRun(
         engine=engine,
         elapsed_s=elapsed,
@@ -176,10 +168,7 @@ def measure(cases: list[Case], run: EngineRun) -> dict[str, Metrics]:
         values[0] += tp
         values[1] += fp
         values[2] += fn
-    return {
-        kind: Metrics(*totals[kind])
-        for kind in sorted({case.kind for case in cases})
-    }
+    return {kind: Metrics(*totals[kind]) for kind in sorted({case.kind for case in cases})}
 
 
 def _overall(metrics: dict[str, Metrics]) -> Metrics:
@@ -241,15 +230,11 @@ def _pct(value: float) -> str:
     return f"{value * 100:.1f}%"
 
 
-def render_results(
-    cases: list[Case], runs: list[EngineRun], scale_runs: list[EngineRun]
-) -> str:
+def render_results(cases: list[Case], runs: list[EngineRun], scale_runs: list[EngineRun]) -> str:
     loc = sum(case.lines for case in cases)
     safe_cases = sum(case.expected_line is None for case in cases)
     vulnerable_cases = len(cases) - safe_cases
-    v2_scale = next(
-        (run for run in scale_runs if run.engine == "v2"), None
-    )
+    v2_scale = next((run for run in scale_runs if run.engine == "v2"), None)
     if v2_scale is None or v2_scale.elapsed_s is None:
         scale_gate = "not measured"
     else:
@@ -303,14 +288,11 @@ def render_results(
         if scale_run.elapsed_s is not None:
             elapsed = f"{scale_run.elapsed_s:.3f}s"
             bounds = (
-                f"{min(scale_run.elapsed_samples_s):.3f}-"
-                f"{max(scale_run.elapsed_samples_s):.3f}s"
+                f"{min(scale_run.elapsed_samples_s):.3f}-{max(scale_run.elapsed_samples_s):.3f}s"
             )
         else:
             elapsed, bounds = "not measured", "—"
-        result.append(
-            f"| {scale_run.engine} | {elapsed} | {bounds} |"
-        )
+        result.append(f"| {scale_run.engine} | {elapsed} | {bounds} |")
     result.extend(
         [
             "",
@@ -376,30 +358,20 @@ def main() -> int:
         if args.check_v2:
             if len(cases) < 150:
                 raise ValueError(
-                    "Benchmark requires at least 150 labeled cases; "
-                    f"found {len(cases)}"
+                    f"Benchmark requires at least 150 labeled cases; found {len(cases)}"
                 )
             safe_cases = sum(case.expected_line is None for case in cases)
             if safe_cases / len(cases) < 0.4:
                 raise ValueError(
-                    "Benchmark requires at least 40% safe cases; "
-                    f"found {safe_cases}/{len(cases)}"
+                    f"Benchmark requires at least 40% safe cases; found {safe_cases}/{len(cases)}"
                 )
         runs = [_run_engine(engine, cases, CASES_DIR) for engine in selected]
-        scale_runs = [
-            run_scale_benchmark(engine, cases) for engine in selected
-        ]
+        scale_runs = [run_scale_benchmark(engine, cases) for engine in selected]
         for run in runs:
-            print(
-                f"{run.engine}: {len(run.locations)} files with findings, "
-                f"{run.elapsed_s:.3f}s"
-            )
+            print(f"{run.engine}: {len(run.locations)} files with findings, {run.elapsed_s:.3f}s")
         for scale_run in scale_runs:
             if scale_run.elapsed_s is not None:
-                print(
-                    f"{scale_run.engine} 10K LOC scan: "
-                    f"{scale_run.elapsed_s:.3f}s"
-                )
+                print(f"{scale_run.engine} 10K LOC scan: {scale_run.elapsed_s:.3f}s")
         report = render_results(cases, runs, scale_runs)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(report, encoding="utf-8")
@@ -413,16 +385,11 @@ def main() -> int:
                 if value.fp or value.fn
             ]
             if failures:
-                raise RuntimeError(
-                    "v2 smoke cases failed: " + "; ".join(failures)
-                )
-            v2_scale = next(
-                run for run in scale_runs if run.engine == "v2"
-            )
+                raise RuntimeError("v2 smoke cases failed: " + "; ".join(failures))
+            v2_scale = next(run for run in scale_runs if run.engine == "v2")
             if v2_scale.elapsed_s is None or v2_scale.elapsed_s >= 5.0:
                 raise RuntimeError(
-                    "v2 10K LOC median must be below 5 seconds; "
-                    f"measured {v2_scale.elapsed_s!r}"
+                    f"v2 10K LOC median must be below 5 seconds; measured {v2_scale.elapsed_s!r}"
                 )
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"benchmark failed: {exc}", file=sys.stderr)

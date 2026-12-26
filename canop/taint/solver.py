@@ -97,9 +97,7 @@ class Solver:
     ) -> None:
         self.cfg = cfg
         self.transfer_node = transfer_node
-        self.refine_edge = (
-            _identity_refine if refine_edge is None else refine_edge
-        )
+        self.refine_edge = _identity_refine if refine_edge is None else refine_edge
         self.init_env = {} if init_env is None else dict(init_env)
         self.max_blocks = max_blocks
         self.deadline_s = deadline_s
@@ -157,9 +155,7 @@ class Solver:
             new_out = run_nodes(blocks[block_id], dict(incoming), self.transfer_node)
             if not env_equal(out_env[block_id], new_out):
                 out_env[block_id] = new_out
-                for edge in sorted(
-                    blocks[block_id].succ, key=lambda item: (item.dst, item.kind)
-                ):
+                for edge in sorted(blocks[block_id].succ, key=lambda item: (item.dst, item.kind)):
                     if edge.dst in blocks and edge.dst not in queued:
                         worklist.append(edge.dst)
                         queued.add(edge.dst)
@@ -174,9 +170,7 @@ class Solver:
         entry = self.cfg.entry
         visited = {entry}
         postorder: List[int] = []
-        stack: List[Tuple[int, Iterator[int]]] = [
-            (entry, iter(self._successors(entry)))
-        ]
+        stack: List[Tuple[int, Iterator[int]]] = [(entry, iter(self._successors(entry)))]
 
         while stack:
             block_id, children = stack[-1]
@@ -195,9 +189,5 @@ class Solver:
 
     def _successors(self, block_id: int) -> List[int]:
         return sorted(
-            {
-                edge.dst
-                for edge in self.cfg.blocks[block_id].succ
-                if edge.dst in self.cfg.blocks
-            }
+            {edge.dst for edge in self.cfg.blocks[block_id].succ if edge.dst in self.cfg.blocks}
         )

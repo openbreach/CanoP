@@ -66,8 +66,7 @@ class TaintEngine:
     def __init__(self, taint_mode: str = "balanced") -> None:
         if taint_mode not in {"fast", "balanced", "deep"}:
             raise ValueError(
-                "unsupported taint mode "
-                f"{taint_mode!r}; expected fast, balanced, or deep"
+                f"unsupported taint mode {taint_mode!r}; expected fast, balanced, or deep"
             )
         self.taint_mode = taint_mode
         self.framework_handler_count = 0
@@ -80,9 +79,7 @@ class TaintEngine:
             )
         )
 
-    def analyze_files(
-        self, root: Path, changed_files: Optional[Set[str]] = None
-    ) -> List[dict]:
+    def analyze_files(self, root: Path, changed_files: Optional[Set[str]] = None) -> List[dict]:
         if self.taint_mode == "fast":
             return []
 
@@ -144,9 +141,7 @@ class TaintEngine:
                         rel_path,
                         lines,
                         getattr(function, "lineno", 1),
-                        summaries.resolver_for(
-                            summaries.qualname_for(function)
-                        ),
+                        summaries.resolver_for(summaries.qualname_for(function)),
                         summaries.base_context,
                     )
                 )
@@ -220,9 +215,7 @@ class TaintEngine:
                 cfg,
                 lambda node, env: transfer_node(node, env, context),
                 refine_edge=lambda edge, env: (
-                    refine_edge(edge, env, context)
-                    if isinstance(edge, Edge)
-                    else env
+                    refine_edge(edge, env, context) if isinstance(edge, Edge) else env
                 ),
                 init_env=init_env,
                 deadline_s=remaining,
@@ -256,10 +249,7 @@ class TaintEngine:
             finding.hits,
             key=lambda hit: (
                 len(hit.trace),
-                tuple(
-                    (hop.line, hop.col, hop.var, hop.note)
-                    for hop in hit.trace
-                ),
+                tuple((hop.line, hop.col, hop.var, hop.note) for hop in hit.trace),
                 hit.label,
                 hit.origin.line,
                 hit.origin.col,
@@ -284,39 +274,23 @@ class TaintEngine:
             default="MEDIUM",
         )
         if any(
-            hit.unknown_guard
-            or any(hop.note.startswith("checked by ") for hop in hit.trace)
+            hit.unknown_guard or any(hop.note.startswith("checked by ") for hop in hit.trace)
             for hit in finding.hits
         ):
-            confidence = {"HIGH": "MEDIUM", "MEDIUM": "LOW", "LOW": "LOW"}[
-                confidence
-            ]
+            confidence = {"HIGH": "MEDIUM", "MEDIUM": "LOW", "LOW": "LOW"}[confidence]
         trace = build_trace(
             item,
             {
                 "kind": finding.spec.kind,
                 "name": sink_name,
-                "line": (
-                    finding.trace_sink_line
-                    if finding.trace_sink_line is not None
-                    else line
-                ),
-                "col": (
-                    finding.trace_sink_col + 1
-                    if finding.trace_sink_col is not None
-                    else col
-                ),
+                "line": (finding.trace_sink_line if finding.trace_sink_line is not None else line),
+                "col": (finding.trace_sink_col + 1 if finding.trace_sink_col is not None else col),
             },
             lines,
         )
-        serialized_trace = [
-            self._trace_step(step, lines) for step in trace.steps
-        ]
+        serialized_trace = [self._trace_step(step, lines) for step in trace.steps]
         label_count = len({hit.label for hit in finding.hits})
-        message = (
-            f"Attacker-controlled data reaches a dangerous "
-            f"{finding.spec.kind} sink."
-        )
+        message = f"Attacker-controlled data reaches a dangerous {finding.spec.kind} sink."
         if len(finding.hits) > 1:
             label_word = "label" if label_count == 1 else "labels"
             message += f" ({label_count} taint {label_word}.)"
@@ -341,11 +315,7 @@ class TaintEngine:
             "source": {"kind": item.label, "line": item.origin.line},
             "sink": {
                 "kind": sink_name,
-                "line": (
-                    finding.trace_sink_line
-                    if finding.trace_sink_line is not None
-                    else line
-                ),
+                "line": (finding.trace_sink_line if finding.trace_sink_line is not None else line),
             },
             "trace": serialized_trace,
             "engine": "taint-v2",
