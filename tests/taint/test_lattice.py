@@ -27,10 +27,7 @@ class LatticeTests(unittest.TestCase):
             make_item(index, rng.sample(["sql", "xss", "cmd"], rng.randrange(4)))
             for index in range(20)
         ]
-        taints = [
-            frozenset(rng.sample(items, rng.randrange(len(items) + 1)))
-            for _ in range(200)
-        ]
+        taints = [frozenset(rng.sample(items, rng.randrange(len(items) + 1))) for _ in range(200)]
 
         for left, right, third in zip(taints, taints[1:], taints[2:]):
             self.assertEqual(join(left, right), join(right, left))

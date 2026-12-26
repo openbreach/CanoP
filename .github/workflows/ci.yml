@@ -89,6 +89,9 @@ jobs:
       - name: Run ruff check
         run: ruff check .
 
+      - name: Check Ruff formatting
+        run: ruff format --check .
+
       - name: Run mypy
         run: mypy
 

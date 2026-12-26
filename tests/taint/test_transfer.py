@@ -17,14 +17,10 @@ SPECS = TaintSpecs.load(RULES_DIR)
 
 def analyze(source, specs=SPECS):
     module = ast.parse(source)
-    function = next(
-        node for node in module.body if isinstance(node, ast.FunctionDef)
-    )
+    function = next(node for node in module.body if isinstance(node, ast.FunctionDef))
     context = TransferContext.from_module(module, function, specs)
     cfg = CFGBuilder().build(function)
-    entry_envs = Solver(
-        cfg, lambda node, env: transfer_node(node, env, context)
-    ).solve()
+    entry_envs = Solver(cfg, lambda node, env: transfer_node(node, env, context)).solve()
     return collect_findings(cfg, entry_envs, context)
 
 
@@ -88,8 +84,7 @@ class TransferTests(unittest.TestCase):
                 "from flask import redirect, request\n"
                 "def f():\n    redirect(request.args.get('next'))\n",
                 ["flask.redirect"],
-                "from flask import redirect\n"
-                "def f():\n    redirect('/home')\n",
+                "from flask import redirect\ndef f():\n    redirect('/home')\n",
                 [],
             ),
         )
@@ -124,8 +119,7 @@ class TransferTests(unittest.TestCase):
         cases = (
             "value, other = input(), 'safe'\n    eval(value)\n",
             "value = 'safe'\n    value += input()\n    eval(value)\n",
-            "value = 'safe'\n    for _ in range(2):\n"
-            "        value += input()\n    eval(value)\n",
+            "value = 'safe'\n    for _ in range(2):\n        value += input()\n    eval(value)\n",
             "value = input() if flag else 'safe'\n    eval(value)\n",
         )
         for body in cases:
@@ -142,16 +136,12 @@ class TransferTests(unittest.TestCase):
         self.assertEqual([item.rule_id for item in findings], ["py.eval"])
 
     def test_walrus_in_earlier_argument_reaches_later_nested_sink(self):
-        findings = analyze(
-            "def f():\n    consume(value := input(), eval(value))\n"
-        )
+        findings = analyze("def f():\n    consume(value := input(), eval(value))\n")
 
         self.assertEqual([item.rule_id for item in findings], ["py.eval"])
 
     def test_comparison_result_does_not_inherit_operand_taint(self):
-        findings = analyze(
-            "def f():\n    value = input() == 'expected'\n    eval(value)\n"
-        )
+        findings = analyze("def f():\n    value = input() == 'expected'\n    eval(value)\n")
 
         self.assertEqual(findings, [])
 
@@ -161,19 +151,11 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(findings, [])
 
     def test_shadowed_cast_and_unimported_sanitizer_do_not_clear_taint(self):
-        shadowed_builtin = analyze(
-            "def f(int):\n    eval(int(input()))\n"
-        )
-        shadowed_module = analyze(
-            "def f(html):\n    eval(html.escape(input()))\n"
-        )
+        shadowed_builtin = analyze("def f(int):\n    eval(int(input()))\n")
+        shadowed_module = analyze("def f(html):\n    eval(html.escape(input()))\n")
 
-        self.assertEqual(
-            [finding.rule_id for finding in shadowed_builtin], ["py.eval"]
-        )
-        self.assertEqual(
-            [finding.rule_id for finding in shadowed_module], ["py.eval"]
-        )
+        self.assertEqual([finding.rule_id for finding in shadowed_builtin], ["py.eval"])
+        self.assertEqual([finding.rule_id for finding in shadowed_module], ["py.eval"])
 
     def test_html_escape_only_neutralizes_xss(self):
         source = (
@@ -211,37 +193,26 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(findings, [])
 
     def test_open_result_and_read_method_are_not_sources(self):
-        findings = analyze(
-            "def f():\n    handle = open('static.txt')\n"
-            "    eval(handle.read())\n"
-        )
+        findings = analyze("def f():\n    handle = open('static.txt')\n    eval(handle.read())\n")
 
         self.assertEqual(findings, [])
 
     def test_loop_fixpoint_emits_one_finding_per_sink(self):
         findings = analyze(
-            "def f(flag):\n    value = input()\n"
-            "    while flag:\n        eval(value)\n"
+            "def f(flag):\n    value = input()\n    while flag:\n        eval(value)\n"
         )
 
         self.assertEqual([finding.rule_id for finding in findings], ["py.eval"])
 
     def test_nested_lambda_body_is_not_checked(self):
-        findings = analyze(
-            "def f():\n    callback = lambda: eval(input())\n"
-            "    return callback\n"
-        )
+        findings = analyze("def f():\n    callback = lambda: eval(input())\n    return callback\n")
 
         self.assertEqual(findings, [])
 
     def test_subprocess_condition_distinguishes_shell_and_argument_lists(self):
-        safe = analyze(
-            "import subprocess\ndef f():\n"
-            "    subprocess.run(['echo', input()])\n"
-        )
+        safe = analyze("import subprocess\ndef f():\n    subprocess.run(['echo', input()])\n")
         unsafe = analyze(
-            "import subprocess\ndef f():\n"
-            "    subprocess.run(['echo', input()], shell=True)\n"
+            "import subprocess\ndef f():\n    subprocess.run(['echo', input()], shell=True)\n"
         )
 
         self.assertEqual(safe, [])
@@ -252,8 +223,7 @@ class TransferTests(unittest.TestCase):
 
     def test_yaml_safe_loader_is_not_reported(self):
         findings = analyze(
-            "import yaml\ndef f():\n"
-            "    yaml.load(input(), Loader=yaml.SafeLoader)\n"
+            "import yaml\ndef f():\n    yaml.load(input(), Loader=yaml.SafeLoader)\n"
         )
 
         self.assertEqual(findings, [])
@@ -267,9 +237,7 @@ class TransferTests(unittest.TestCase):
         for body in cases:
             with self.subTest(body=body):
                 findings = analyze("def f(obj):\n    " + body)
-                self.assertEqual(
-                    [item.rule_id for item in findings], ["py.eval"]
-                )
+                self.assertEqual([item.rule_id for item in findings], ["py.eval"])
 
     def test_annassign_delete_forbind_withenter_and_exceptbind(self):
         cases = (
@@ -290,17 +258,14 @@ class TransferTests(unittest.TestCase):
                 ["py.eval"],
             ),
             (
-                "try:\n        pass\n    except Exception as error:\n"
-                "        eval(error)\n",
+                "try:\n        pass\n    except Exception as error:\n        eval(error)\n",
                 [],
             ),
         )
         for body, expected in cases:
             with self.subTest(body=body):
                 findings = analyze("def f():\n    " + body)
-                self.assertEqual(
-                    [finding.rule_id for finding in findings], expected
-                )
+                self.assertEqual([finding.rule_id for finding in findings], expected)
 
     def test_any_sink_argument_includes_keyword_values(self):
         custom = SinkSpec(
@@ -325,9 +290,7 @@ class TransferTests(unittest.TestCase):
         self.assertEqual([finding.rule_id for finding in findings], ["test.keyword"])
 
     def test_attribute_source_match_precedes_base_taint(self):
-        findings = analyze(
-            "import sys\ndef f():\n    eval(sys.argv[1])\n"
-        )
+        findings = analyze("import sys\ndef f():\n    eval(sys.argv[1])\n")
 
         self.assertEqual([item.rule_id for item in findings], ["py.eval"])
 

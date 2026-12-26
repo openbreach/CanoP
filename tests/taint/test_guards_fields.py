@@ -26,10 +26,7 @@ def rule_ids(source):
         "CANOP-TAINT-COMMAND-INJECTION": "py.system",
         "CANOP-TAINT-SQL-INJECTION": "py.sql.execute",
     }
-    return [
-        legacy_ids.get(finding["rule_id"], finding["rule_id"])
-        for finding in analyze(source)
-    ]
+    return [legacy_ids.get(finding["rule_id"], finding["rule_id"]) for finding in analyze(source)]
 
 
 class GuardTests(unittest.TestCase):
@@ -219,10 +216,7 @@ class GuardTests(unittest.TestCase):
             "        os.system(value)\n"
         )
         alnum_code = (
-            "def run():\n"
-            "    value = input()\n"
-            "    if value.isalnum():\n"
-            "        eval(value)\n"
+            "def run():\n    value = input()\n    if value.isalnum():\n        eval(value)\n"
         )
         fullmatch = (
             "import re\n"
@@ -275,11 +269,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(rule_ids(source), [])
 
     def test_unknown_guards_cannot_create_findings_and_lower_confidence_after_merge(self):
-        safe = (
-            "def run():\n"
-            "    if input().startswith('safe'):\n"
-            "        eval('constant')\n"
-        )
+        safe = "def run():\n    if input().startswith('safe'):\n        eval('constant')\n"
         merged = (
             "def run():\n"
             "    value = input()\n"
@@ -320,11 +310,7 @@ class GuardTests(unittest.TestCase):
                     + "def run():\n"
                     + "    value = input()\n"
                     + f"    if {guard}:\n"
-                    + (
-                        "        open(value)\n"
-                        if tested_path
-                        else "        eval(value)\n"
-                    )
+                    + ("        open(value)\n" if tested_path else "        eval(value)\n")
                 )
                 findings = analyze(source)
                 self.assertEqual(len(findings), 1)
@@ -377,11 +363,7 @@ class FieldSensitivityTests(unittest.TestCase):
         self.assertEqual(rule_ids(source), ["py.eval", "py.eval"])
 
     def test_source_containers_remain_whole_tainted(self):
-        source = (
-            "from flask import request\n"
-            "def run():\n"
-            "    eval(request.args['id'])\n"
-        )
+        source = "from flask import request\ndef run():\n    eval(request.args['id'])\n"
 
         self.assertEqual(rule_ids(source), ["py.eval"])
 
@@ -418,24 +400,15 @@ class FieldSensitivityTests(unittest.TestCase):
         self.assertEqual(rule_ids(source), ["py.eval"])
 
     def test_field_count_cap_collapses_fields_into_the_base(self):
-        assignments = "".join(
-            f"    values['key_{index}'] = input()\n"
-            for index in range(65)
-        )
+        assignments = "".join(f"    values['key_{index}'] = input()\n" for index in range(65))
         module = ast.parse("def run():\n" + assignments)
         function = module.body[0]
         context = TransferContext.from_module(module, function, SPECS)
         cfg = CFGBuilder().build(function)
-        entry_envs = Solver(
-            cfg, lambda node, env: transfer_node(node, env, context)
-        ).solve()
+        entry_envs = Solver(cfg, lambda node, env: transfer_node(node, env, context)).solve()
         exit_env = entry_envs[cfg.exit]
 
-        field_keys = [
-            key
-            for key in exit_env
-            if key.startswith("values[")
-        ]
+        field_keys = [key for key in exit_env if key.startswith("values[")]
         self.assertLessEqual(len(field_keys), 64)
         self.assertTrue(exit_env["values"])
 

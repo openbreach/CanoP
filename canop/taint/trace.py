@@ -29,10 +29,7 @@ def _as_int(value: object) -> int:
 def _hop_step(hop: Hop, neutralized: List[str], sink_kind: str) -> TraceStep:
     if hop.note == "sanitizer":
         if neutralized:
-            note = (
-                f"escaped for {', '.join(neutralized)}, "
-                f"but not for {sink_kind}"
-            )
+            note = f"escaped for {', '.join(neutralized)}, but not for {sink_kind}"
         else:
             note = "sanitizer"
         return TraceStep("sanitizer", hop.line, hop.col, hop.var, note)
@@ -58,14 +55,10 @@ def _trace_hops(
         return steps
 
     omitted = steps[3:-6]
-    sanitizer_steps = [
-        step for step in omitted if step.kind == "sanitizer"
-    ]
+    sanitizer_steps = [step for step in omitted if step.kind == "sanitizer"]
     marker_note = f"… {len(omitted)} more steps"
     if sanitizer_steps:
-        details = "; ".join(
-            f"{step.note} at line {step.line}" for step in sanitizer_steps
-        )
+        details = "; ".join(f"{step.note} at line {step.line}" for step in sanitizer_steps)
         marker = TraceStep(
             "sanitizer",
             sanitizer_steps[0].line,
@@ -95,11 +88,7 @@ def build_trace(
     sink_name = str(sink_call_info.get("name", ""))
     sink_line = _as_int(sink_call_info.get("line"))
     sink_col = _as_int(sink_call_info.get("col"))
-    neutralized = sorted(
-        kind
-        for kind in item.neutralized
-        if kind not in {"*", sink_kind}
-    )
+    neutralized = sorted(kind for kind in item.neutralized if kind not in {"*", sink_kind})
 
     source = TraceStep(
         "source",

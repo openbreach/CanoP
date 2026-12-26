@@ -69,9 +69,7 @@ _CLEAN_METHODS = frozenset(
         "__contains__",
     }
 )
-_SINK_KINDS = frozenset(
-    {"code", "cmd", "sql", "path", "ssrf", "xss", "deser", "redirect"}
-)
+_SINK_KINDS = frozenset({"code", "cmd", "sql", "path", "ssrf", "xss", "deser", "redirect"})
 _SEVERITIES = frozenset({"CRITICAL", "HIGH", "MEDIUM", "LOW"})
 _CONFIDENCES = frozenset({"HIGH", "MEDIUM", "LOW"})
 _MODES = frozenset({"balanced", "deep"})
@@ -138,20 +136,14 @@ def _load_document(path: Path, section: str) -> list:
 def _required_string(entry: dict, key: str, path: Path, index: int) -> str:
     value = entry.get(key)
     if not isinstance(value, str) or not value.strip():
-        raise TaintSpecError(
-            f"{path}: {key!r} must be a non-empty string in entry {index}"
-        )
+        raise TaintSpecError(f"{path}: {key!r} must be a non-empty string in entry {index}")
     return value.strip()
 
 
-def _reject_unknown_keys(
-    entry: dict, allowed: FrozenSet[str], path: Path, index: int
-) -> None:
+def _reject_unknown_keys(entry: dict, allowed: FrozenSet[str], path: Path, index: int) -> None:
     unknown = sorted(str(key) for key in set(entry) - allowed)
     if unknown:
-        raise TaintSpecError(
-            f"{path}: unknown field(s) in entry {index}: {', '.join(unknown)}"
-        )
+        raise TaintSpecError(f"{path}: unknown field(s) in entry {index}: {', '.join(unknown)}")
 
 
 def _string_list(
@@ -196,9 +188,7 @@ class TaintSpecs:
         source_path = rules_path / "taint-sources.yml"
         sink_path = rules_path / "taint-sinks.yml"
         sanitizer_path = rules_path / "taint-sanitizers.yml"
-        raw_sources = _validate_entries(
-            _load_document(source_path, "sources"), source_path
-        )
+        raw_sources = _validate_entries(_load_document(source_path, "sources"), source_path)
         raw_sinks = _validate_entries(_load_document(sink_path, "sinks"), sink_path)
         raw_sanitizers = _validate_entries(
             _load_document(sanitizer_path, "sanitizers"), sanitizer_path
@@ -250,8 +240,7 @@ class TaintSpecs:
                 not isinstance(requires_param, str) or not requires_param.strip()
             ):
                 raise TaintSpecError(
-                    f"{source_path}: 'requires_param' must be a non-empty string "
-                    f"in entry {index}"
+                    f"{source_path}: 'requires_param' must be a non-empty string in entry {index}"
                 )
             if requires_param is not None:
                 requires_param = requires_param.strip()
@@ -263,9 +252,7 @@ class TaintSpecs:
                     label=label,
                     confidence=confidence,
                     requires_param=requires_param,
-                    requires_import=_string_list(
-                        entry, "requires_import", source_path, index
-                    ),
+                    requires_import=_string_list(entry, "requires_import", source_path, index),
                     modes=frozenset(raw_modes),
                 )
             )
@@ -296,42 +283,31 @@ class TaintSpecs:
             cwe = _required_string(entry, "cwe", sink_path, index)
             arg = entry.get("arg")
             if not (
-                (isinstance(arg, int) and not isinstance(arg, bool) and arg >= 0)
-                or arg == "any"
+                (isinstance(arg, int) and not isinstance(arg, bool) and arg >= 0) or arg == "any"
             ):
                 raise TaintSpecError(
-                    f"{sink_path}: 'arg' must be a non-negative integer or 'any' "
-                    f"in entry {index}"
+                    f"{sink_path}: 'arg' must be a non-negative integer or 'any' in entry {index}"
                 )
             if kind not in _SINK_KINDS:
                 raise TaintSpecError(
                     f"{sink_path}: unsupported sink kind {kind!r} in entry {index}"
                 )
             if severity not in _SEVERITIES:
-                raise TaintSpecError(
-                    f"{sink_path}: invalid severity {severity!r} in entry {index}"
-                )
+                raise TaintSpecError(f"{sink_path}: invalid severity {severity!r} in entry {index}")
             if not re.fullmatch(r"CWE-\d+", cwe):
                 raise TaintSpecError(
                     f"{sink_path}: invalid CWE identifier {cwe!r} in entry {index}"
                 )
-            requires_import = _string_list(
-                entry, "requires_import", sink_path, index
-            )
-            if "*" in name and (
-                not _WILDCARD_SINK.fullmatch(name) or not requires_import
-            ):
+            requires_import = _string_list(entry, "requires_import", sink_path, index)
+            if "*" in name and (not _WILDCARD_SINK.fullmatch(name) or not requires_import):
                 raise TaintSpecError(
                     f"{sink_path}: wildcard sinks must use '*.name' and "
                     f"specify 'requires_import' in entry {index}"
                 )
             condition = entry.get("condition")
-            if condition is not None and (
-                not isinstance(condition, str) or not condition.strip()
-            ):
+            if condition is not None and (not isinstance(condition, str) or not condition.strip()):
                 raise TaintSpecError(
-                    f"{sink_path}: 'condition' must be a non-empty string "
-                    f"in entry {index}"
+                    f"{sink_path}: 'condition' must be a non-empty string in entry {index}"
                 )
             if condition is not None:
                 condition = condition.strip()
@@ -361,8 +337,10 @@ class TaintSpecs:
             neutralizes = entry.get("neutralizes")
             if neutralizes == "all":
                 normalized: Union[str, FrozenSet[str]] = "all"
-            elif isinstance(neutralizes, list) and neutralizes and all(
-                isinstance(item, str) and item.strip() for item in neutralizes
+            elif (
+                isinstance(neutralizes, list)
+                and neutralizes
+                and all(isinstance(item, str) and item.strip() for item in neutralizes)
             ):
                 normalized_items = tuple(item.strip() for item in neutralizes)
                 if len(set(normalized_items)) != len(normalized_items):
@@ -379,14 +357,9 @@ class TaintSpecs:
                     f"{sanitizer_path}: 'neutralizes' must be 'all' or a non-empty "
                     f"list of kinds in entry {index}"
                 )
-            sanitizers.append(
-                SanitizerSpec(id=rule_id, name=name, neutralizes=normalized)
-            )
+            sanitizers.append(SanitizerSpec(id=rule_id, name=name, neutralizes=normalized))
 
-        sources = [
-            spec for spec in source_specs
-            if not spec.modes or mode in spec.modes
-        ]
+        sources = [spec for spec in source_specs if not spec.modes or mode in spec.modes]
         ids = [
             _required_string(entry, "id", path, index)
             for entries, path in (
@@ -398,22 +371,15 @@ class TaintSpecs:
         ]
         if len(set(ids)) != len(ids):
             duplicates = sorted({rule_id for rule_id in ids if ids.count(rule_id) > 1})
-            raise TaintSpecError(
-                "duplicate taint specification id(s): " + ", ".join(duplicates)
-            )
+            raise TaintSpecError("duplicate taint specification id(s): " + ", ".join(duplicates))
         return cls(tuple(sources), tuple(sinks), tuple(sanitizers))
 
-    def match_source(
-        self, dotted: str, kind: str, ctx: SpecContext
-    ) -> Optional[SourceSpec]:
+    def match_source(self, dotted: str, kind: str, ctx: SpecContext) -> Optional[SourceSpec]:
         canonical = _resolve(dotted, ctx)
         for spec in self.sources:
             if spec.name != canonical or spec.kind != kind:
                 continue
-            if (
-                _is_shadowed(dotted, ctx)
-                and dotted.partition(".")[0] != spec.requires_param
-            ):
+            if _is_shadowed(dotted, ctx) and dotted.partition(".")[0] != spec.requires_param:
                 continue
             if spec.requires_param and spec.requires_param not in ctx.params:
                 continue
@@ -439,6 +405,4 @@ class TaintSpecs:
         return next((spec for spec in self.sanitizers if spec.name == dotted), None)
 
     def is_clean_call(self, dotted: str, method: Optional[str] = None) -> bool:
-        return dotted in _CLEAN_BUILTINS or (
-            method is not None and method in _CLEAN_METHODS
-        )
+        return dotted in _CLEAN_BUILTINS or (method is not None and method in _CLEAN_METHODS)

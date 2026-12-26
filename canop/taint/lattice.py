@@ -59,11 +59,7 @@ def neutralize(t: Taint, kinds: Union[AbstractSet[str], str]) -> Taint:
 
 
 def is_hit(t: Taint, sink_kind: str) -> List[Item]:
-    hits = [
-        item
-        for item in t
-        if sink_kind not in item.neutralized and "*" not in item.neutralized
-    ]
+    hits = [item for item in t if sink_kind not in item.neutralized and "*" not in item.neutralized]
     return sorted(
         hits,
         key=lambda item: (
@@ -96,14 +92,8 @@ def extend_trace(t: Taint, hop: Hop) -> Taint:
 
 
 def join_env(a: Env, b: Env) -> Env:
-    return {
-        key: join(a.get(key, CLEAN), b.get(key, CLEAN))
-        for key in sorted(a.keys() | b.keys())
-    }
+    return {key: join(a.get(key, CLEAN), b.get(key, CLEAN)) for key in sorted(a.keys() | b.keys())}
 
 
 def env_equal(a: Env, b: Env) -> bool:
-    return all(
-        a.get(key, CLEAN) == b.get(key, CLEAN)
-        for key in a.keys() | b.keys()
-    )
+    return all(a.get(key, CLEAN) == b.get(key, CLEAN) for key in a.keys() | b.keys())
