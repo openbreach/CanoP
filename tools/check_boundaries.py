@@ -18,8 +18,7 @@ TAINT_PACKAGE = "canop.taint"
 
 def is_forbidden_import(module: str) -> bool:
     return any(
-        module == forbidden or module.startswith(f"{forbidden}.")
-        for forbidden in FORBIDDEN_IMPORTS
+        module == forbidden or module.startswith(f"{forbidden}.") for forbidden in FORBIDDEN_IMPORTS
     )
 
 

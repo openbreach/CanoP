@@ -35,9 +35,7 @@ class TaintSpecsTests(unittest.TestCase):
 
     def test_loads_catalog_and_keeps_legacy_sources_and_sinks(self):
         legacy_specs = TaintSpecs.load(RULES_DIR, mode="deep")
-        source_names = {
-            (spec.name, spec.kind) for spec in legacy_specs.sources
-        }
+        source_names = {(spec.name, spec.kind) for spec in legacy_specs.sources}
         for name, kind in (
             ("input", "call"),
             ("sys.argv", "attr"),
@@ -74,10 +72,7 @@ class TaintSpecsTests(unittest.TestCase):
 
     def test_deep_sources_are_absent_in_balanced_and_present_in_deep(self):
         balanced_names = {spec.name for spec in self.specs.sources}
-        deep_names = {
-            spec.name
-            for spec in TaintSpecs.load(RULES_DIR, mode="deep").sources
-        }
+        deep_names = {spec.name for spec in TaintSpecs.load(RULES_DIR, mode="deep").sources}
 
         self.assertNotIn("os.environ", balanced_names)
         self.assertNotIn("os.getenv", balanced_names)
@@ -100,16 +95,16 @@ class TaintSpecsTests(unittest.TestCase):
         self.assertIsNone(self.specs.match_source("req.args", "attr", no_import))
 
     def test_module_aliases_match_exact_import_gated_sources_and_sinks(self):
-        imports = ImportMap.build(ast.parse("import sys as system\nimport os as operating_system\n"))
+        imports = ImportMap.build(
+            ast.parse("import sys as system\nimport os as operating_system\n")
+        )
 
         source = self.specs.match_source("system.argv", "attr", imports)
         sink = self.specs.match_sink("operating_system.system", imports)
 
         self.assertEqual(source.id, "py.argv")
         self.assertEqual(sink.id, "py.system")
-        self.assertIsNone(
-            self.specs.match_sink("os.system", Context())
-        )
+        self.assertIsNone(self.specs.match_sink("os.system", Context()))
 
     def test_source_matching_honors_kind_and_required_parameter(self):
         context = Context(params={"request"})
@@ -119,14 +114,10 @@ class TaintSpecsTests(unittest.TestCase):
             "django.get",
         )
         self.assertIsNone(self.specs.match_source("request.GET", "call", context))
-        self.assertIsNone(
-            self.specs.match_source("request.GET", "attr", Context())
-        )
+        self.assertIsNone(self.specs.match_source("request.GET", "attr", Context()))
 
     def test_function_parameter_shadows_import_alias(self):
-        imports = ImportMap.build(
-            ast.parse("from flask import request\n")
-        )
+        imports = ImportMap.build(ast.parse("from flask import request\n"))
         imports.params.add("request")
 
         self.assertEqual(imports.resolve("request.args"), "request.args")
@@ -136,9 +127,7 @@ class TaintSpecsTests(unittest.TestCase):
         context = Context(imports={"subprocess"}, params={"eval"})
 
         self.assertIsNone(self.specs.match_sink("eval", context))
-        self.assertIsNone(
-            self.specs.match_source("input", "call", Context(params={"input"}))
-        )
+        self.assertIsNone(self.specs.match_source("input", "call", Context(params={"input"})))
         self.assertIsNone(
             self.specs.match_sink(
                 "sp.run",
@@ -174,9 +163,7 @@ class TaintSpecsTests(unittest.TestCase):
         self.assertEqual(imports.imports, set())
 
     def test_import_map_does_not_collect_function_local_imports_globally(self):
-        imports = ImportMap.build(
-            ast.parse("def f():\n    import subprocess as sp\n")
-        )
+        imports = ImportMap.build(ast.parse("def f():\n    import subprocess as sp\n"))
 
         self.assertEqual(imports.resolve("sp.run"), "sp.run")
         self.assertNotIn("subprocess", imports.imports)
@@ -184,9 +171,9 @@ class TaintSpecsTests(unittest.TestCase):
     def test_wildcard_sinks_require_the_corresponding_import(self):
         missing_import = Context()
 
-        found = self.specs.match_sink("sp.run", Context(
-            imports={"subprocess"}, aliases={"sp": "subprocess"}
-        ))
+        found = self.specs.match_sink(
+            "sp.run", Context(imports={"subprocess"}, aliases={"sp": "subprocess"})
+        )
         self.assertEqual(found.id, "py.subprocess.run")
         self.assertIsNone(self.specs.match_sink("sp.run", missing_import))
         self.assertIsNone(
@@ -233,15 +220,11 @@ class TaintSpecsTests(unittest.TestCase):
         ):
             with self.subTest(builtin=builtin):
                 self.assertTrue(self.specs.is_clean_call(builtin))
-        self.assertTrue(
-            self.specs.is_clean_call("value.startswith", method="startswith")
-        )
+        self.assertTrue(self.specs.is_clean_call("value.startswith", method="startswith"))
         self.assertFalse(self.specs.is_clean_call("value.isdangerous", method="isdangerous"))
 
     def test_specs_module_remains_ast_independent_and_catalogs_fit_size_limit(self):
-        specs_source = (RULES_DIR.parent / "taint" / "specs.py").read_text(
-            encoding="utf-8"
-        )
+        specs_source = (RULES_DIR.parent / "taint" / "specs.py").read_text(encoding="utf-8")
         self.assertNotRegex(specs_source, r"(?m)^\s*(?:import ast|from ast import)")
         total_size = sum(
             (RULES_DIR / filename).stat().st_size
@@ -263,9 +246,7 @@ class TaintSpecsTests(unittest.TestCase):
                 "sanitizers: []\n",
             )
 
-            with self.assertRaisesRegex(
-                TaintSpecError, r"taint-sources\.yml:\d+:\d+"
-            ):
+            with self.assertRaisesRegex(TaintSpecError, r"taint-sources\.yml:\d+:\d+"):
                 TaintSpecs.load(root)
 
     def test_schema_errors_and_duplicate_ids_are_reported(self):
@@ -330,8 +311,7 @@ class TaintSpecsTests(unittest.TestCase):
                 "sinks:\n"
                 "  - {id: sink, name: dangerous, arg: any, kind: cmd, "
                 "severity: HIGH, cwe: CWE-78}\n",
-                "sanitizers:\n"
-                "  - {id: sanitizer, name: clean, neutralizes: [cmd, xss]}\n",
+                "sanitizers:\n  - {id: sanitizer, name: clean, neutralizes: [cmd, xss]}\n",
             )
 
             specs = TaintSpecs.load(root)

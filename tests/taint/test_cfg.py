@@ -16,9 +16,7 @@ class CFGBuilderTests(unittest.TestCase):
     def build(self, source):
         tree = ast.parse(source)
         function = next(
-            node
-            for node in tree.body
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         )
         cfg = CFGBuilder().build(function)
         self.assertEqual(verify_cfg(cfg), [])
@@ -35,17 +33,13 @@ class CFGBuilderTests(unittest.TestCase):
         cfg = self.build("def f():\n    first = 1\n    second = first\n")
 
         self.assertEqual(len(cfg.blocks[cfg.entry].nodes), 2)
-        self.assertEqual(
-            [edge.dst for edge in cfg.blocks[cfg.entry].succ], [cfg.exit]
-        )
+        self.assertEqual([edge.dst for edge in cfg.blocks[cfg.entry].succ], [cfg.exit])
 
     def test_empty_function(self):
         cfg = self.build("def f():\n    pass\n")
 
         self.assertEqual(verify_cfg(cfg), [])
-        self.assertTrue(
-            any(isinstance(node.ast, ast.Pass) for node in cfg.blocks[cfg.entry].nodes)
-        )
+        self.assertTrue(any(isinstance(node.ast, ast.Pass) for node in cfg.blocks[cfg.entry].nodes))
 
     def test_if_has_typed_true_and_false_edges(self):
         cfg = self.build("def f(flag):\n    if flag:\n        value = 1\n")
@@ -90,8 +84,7 @@ class CFGBuilderTests(unittest.TestCase):
             block
             for block in cfg.blocks.values()
             if any(
-                isinstance(node.ast, ast.Assign)
-                and node.ast.targets[0].id == "after"
+                isinstance(node.ast, ast.Assign) and node.ast.targets[0].id == "after"
                 for node in block.nodes
             )
         )
@@ -114,12 +107,7 @@ class CFGBuilderTests(unittest.TestCase):
         )
 
     def test_nested_if_is_reachable(self):
-        cfg = self.build(
-            "def f(a, b):\n"
-            "    if a:\n"
-            "        if b:\n"
-            "            value = 1\n"
-        )
+        cfg = self.build("def f(a, b):\n    if a:\n        if b:\n            value = 1\n")
 
         self.assertEqual(
             sum(node.kind == "branch" for block in cfg.blocks.values() for node in block.nodes),
@@ -128,11 +116,7 @@ class CFGBuilderTests(unittest.TestCase):
 
     def test_while_back_edge_targets_dedicated_header(self):
         cfg = self.build(
-            "def f():\n"
-            "    before = 1\n"
-            "    while ready():\n"
-            "        work()\n"
-            "    after = 2\n"
+            "def f():\n    before = 1\n    while ready():\n        work()\n    after = 2\n"
         )
         branch = next(
             block
@@ -143,8 +127,7 @@ class CFGBuilderTests(unittest.TestCase):
             block
             for block in cfg.blocks.values()
             if any(
-                isinstance(node.ast, ast.Assign)
-                and node.ast.targets[0].id == "before"
+                isinstance(node.ast, ast.Assign) and node.ast.targets[0].id == "before"
                 for node in block.nodes
             )
         )
@@ -160,11 +143,7 @@ class CFGBuilderTests(unittest.TestCase):
 
     def test_while_else_runs_on_condition_false_path(self):
         cfg = self.build(
-            "def f():\n"
-            "    while ready():\n"
-            "        work()\n"
-            "    else:\n"
-            "        normal_end = True\n"
+            "def f():\n    while ready():\n        work()\n    else:\n        normal_end = True\n"
         )
         branch = next(
             block
@@ -175,8 +154,7 @@ class CFGBuilderTests(unittest.TestCase):
             block
             for block in cfg.blocks.values()
             if any(
-                isinstance(node.ast, ast.Assign)
-                and node.ast.targets[0].id == "normal_end"
+                isinstance(node.ast, ast.Assign) and node.ast.targets[0].id == "normal_end"
                 for node in block.nodes
             )
         )
@@ -197,9 +175,7 @@ class CFGBuilderTests(unittest.TestCase):
         break_block = self.blocks_with(cfg, ast.Break)[0]
         normal_end = self.blocks_with(cfg, ast.Assign)
         normal_end = next(
-            block
-            for block in normal_end
-            if block.nodes[0].ast.targets[0].id == "normal_end"
+            block for block in normal_end if block.nodes[0].ast.targets[0].id == "normal_end"
         )
 
         self.assertEqual(len(break_block.succ), 1)
@@ -207,11 +183,7 @@ class CFGBuilderTests(unittest.TestCase):
         self.assertIn(break_block.id, cfg.blocks[break_block.succ[0].dst].pred)
 
     def test_while_continue_targets_header(self):
-        cfg = self.build(
-            "def f():\n"
-            "    while ready():\n"
-            "        continue\n"
-        )
+        cfg = self.build("def f():\n    while ready():\n        continue\n")
         header = next(
             block
             for block in cfg.blocks.values()
@@ -243,18 +215,14 @@ class CFGBuilderTests(unittest.TestCase):
 
     def test_for_back_edge_does_not_repeat_pre_loop_statements(self):
         cfg = self.build(
-            "def f(items):\n"
-            "    before = 1\n"
-            "    for item in items:\n"
-            "        work(item)\n"
+            "def f(items):\n    before = 1\n    for item in items:\n        work(item)\n"
         )
         loop = self.blocks_with(cfg, ast.For)[0]
         before = next(
             block
             for block in self.blocks_with(cfg, ast.Assign)
             if any(
-                isinstance(node.ast, ast.Assign)
-                and node.ast.targets[0].id == "before"
+                isinstance(node.ast, ast.Assign) and node.ast.targets[0].id == "before"
                 for node in block.nodes
             )
         )
@@ -332,11 +300,7 @@ class CFGBuilderTests(unittest.TestCase):
 
         self.assertTrue(inner_cleanup_blocks)
         self.assertTrue(
-            any(
-                edge.dst == handler.id
-                for block in inner_cleanup_blocks
-                for edge in block.succ
-            )
+            any(edge.dst == handler.id for block in inner_cleanup_blocks for edge in block.succ)
         )
 
     def test_raise_in_finally_overrides_pending_exception_path(self):
@@ -379,8 +343,7 @@ class CFGBuilderTests(unittest.TestCase):
             block
             for block in self.blocks_with(cfg, ast.Assign)
             if any(
-                isinstance(node.ast, ast.Assign)
-                and node.ast.targets[0].id == "in_finally"
+                isinstance(node.ast, ast.Assign) and node.ast.targets[0].id == "in_finally"
                 for node in block.nodes
             )
         ]
@@ -394,21 +357,13 @@ class CFGBuilderTests(unittest.TestCase):
         self.assertTrue(finally_blocks)
         self.assertTrue(
             all(
-                any(
-                    edge.dst == blocks_by_name["after"].id for edge in block.succ
-                )
+                any(edge.dst == blocks_by_name["after"].id for edge in block.succ)
                 for block in finally_blocks
             )
         )
 
     def test_return_through_finally_reaches_exit(self):
-        cfg = self.build(
-            "def f():\n"
-            "    try:\n"
-            "        return 1\n"
-            "    finally:\n"
-            "        cleanup()\n"
-        )
+        cfg = self.build("def f():\n    try:\n        return 1\n    finally:\n        cleanup()\n")
         return_block = self.blocks_with(cfg, ast.Return)[0]
         cleanup_block = self.blocks_with(cfg, ast.Expr)[-1]
 
@@ -417,11 +372,7 @@ class CFGBuilderTests(unittest.TestCase):
 
     def test_raise_through_finally_reaches_exit(self):
         cfg = self.build(
-            "def f():\n"
-            "    try:\n"
-            "        raise ValueError()\n"
-            "    finally:\n"
-            "        cleanup()\n"
+            "def f():\n    try:\n        raise ValueError()\n    finally:\n        cleanup()\n"
         )
         raise_block = self.blocks_with(cfg, ast.Raise)[0]
         cleanup_block = self.blocks_with(cfg, ast.Expr)[-1]
@@ -492,9 +443,7 @@ class CFGBuilderTests(unittest.TestCase):
 
     def test_with_items_are_represented_at_their_source_lines(self):
         cfg = self.build(
-            "def f(path):\n"
-            "    with open(path) as stream, lock:\n"
-            "        read(stream)\n"
+            "def f(path):\n    with open(path) as stream, lock:\n        read(stream)\n"
         )
         entries = [
             node
@@ -514,9 +463,7 @@ class CFGBuilderTests(unittest.TestCase):
             if any(node.kind == "branch" for node in block.nodes)
         )
 
-        self.assertTrue(
-            any(edge.kind == "false" and edge.dst == cfg.exit for edge in branch.succ)
-        )
+        self.assertTrue(any(edge.kind == "false" and edge.dst == cfg.exit for edge in branch.succ))
 
     def test_match_cases_rejoin(self):
         cfg = self.build(
@@ -535,11 +482,7 @@ class CFGBuilderTests(unittest.TestCase):
             if block.nodes[0].ast.targets[0].id == "after"
         )
         self.assertEqual(
-            sum(
-                node.kind == "branch"
-                for block in cfg.blocks.values()
-                for node in block.nodes
-            ),
+            sum(node.kind == "branch" for block in cfg.blocks.values() for node in block.nodes),
             2,
         )
         self.assertEqual(len(after_block.pred), 3)
@@ -553,20 +496,12 @@ class CFGBuilderTests(unittest.TestCase):
         )
         self.assertEqual(len(self.blocks_with(cfg, ast.AsyncFor)), 1)
         self.assertEqual(
-            sum(
-                node.kind == "withenter"
-                for block in cfg.blocks.values()
-                for node in block.nodes
-            ),
+            sum(node.kind == "withenter" for block in cfg.blocks.values() for node in block.nodes),
             1,
         )
 
     def test_dead_code_after_return_is_omitted(self):
-        cfg = self.build(
-            "def f():\n"
-            "    return 1\n"
-            "    never_reached = True\n"
-        )
+        cfg = self.build("def f():\n    return 1\n    never_reached = True\n")
 
         self.assertFalse(
             any(
@@ -590,11 +525,7 @@ class CFGBuilderTests(unittest.TestCase):
         cfg = self.build(source)
 
         self.assertEqual(
-            sum(
-                node.kind == "branch"
-                for block in cfg.blocks.values()
-                for node in block.nodes
-            ),
+            sum(node.kind == "branch" for block in cfg.blocks.values() for node in block.nodes),
             50,
         )
 

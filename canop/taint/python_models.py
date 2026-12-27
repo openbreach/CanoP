@@ -33,9 +33,7 @@ class ImportMap:
                 for item in statement.names:
                     if item.name == "*":
                         continue
-                    aliases[item.asname or item.name] = (
-                        f"{statement.module}.{item.name}"
-                    )
+                    aliases[item.asname or item.name] = f"{statement.module}.{item.name}"
         return cls(aliases, imports)
 
     def resolve(self, dotted: str) -> str:

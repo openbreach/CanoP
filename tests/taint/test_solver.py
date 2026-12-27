@@ -6,16 +6,12 @@ from canop.taint.cfg import CFGBuilder
 from canop.taint.lattice import CLEAN, Item, Origin, neutralize
 from canop.taint.solver import AnalysisBudgetExceeded, Solver, run_nodes
 
-SOURCE_TAINT = frozenset(
-    {Item("HTTP_REQUEST", Origin("request", "http", 1, 0), frozenset())}
-)
+SOURCE_TAINT = frozenset({Item("HTTP_REQUEST", Origin("request", "http", 1, 0), frozenset())})
 
 
 def build_cfg(source):
     module = ast.parse(source)
-    function = next(
-        node for node in module.body if isinstance(node, ast.FunctionDef)
-    )
+    function = next(node for node in module.body if isinstance(node, ast.FunctionDef))
     return CFGBuilder().build(function)
 
 
@@ -42,9 +38,7 @@ def transfer(node, env):
         env[target.id] = env.get(value.id, CLEAN)
     elif isinstance(value, ast.BinOp):
         names = [
-            operand.id
-            for operand in (value.left, value.right)
-            if isinstance(operand, ast.Name)
+            operand.id for operand in (value.left, value.right) if isinstance(operand, ast.Name)
         ]
         combined = CLEAN
         for name in names:
@@ -65,8 +59,7 @@ class SolverTests(unittest.TestCase):
             block
             for block in cfg.blocks.values()
             if any(
-                isinstance(node.ast, ast.Assign)
-                and node.ast.targets[0].id == "copy"
+                isinstance(node.ast, ast.Assign) and node.ast.targets[0].id == "copy"
                 for node in block.nodes
             )
         )
@@ -159,10 +152,7 @@ class SolverTests(unittest.TestCase):
 
         def refine(_edge, env):
             _ = _edge
-            return {
-                name: neutralize(taint, "sql")
-                for name, taint in env.items()
-            }
+            return {name: neutralize(taint, "sql") for name, taint in env.items()}
 
         result = Solver(cfg, transfer, refine_edge=refine).solve()
 

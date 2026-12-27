@@ -98,9 +98,7 @@ class CFGBuilder:
         if isinstance(func_or_module_body, ast.Module):
             func = func_or_module_body
             body = func_or_module_body.body
-        elif isinstance(
-            func_or_module_body, (ast.FunctionDef, ast.AsyncFunctionDef)
-        ):
+        elif isinstance(func_or_module_body, (ast.FunctionDef, ast.AsyncFunctionDef)):
             func = func_or_module_body
             body = func_or_module_body.body
         elif isinstance(func_or_module_body, ast.Lambda):
@@ -115,9 +113,7 @@ class CFGBuilder:
             body = list(func_or_module_body)
             func = ast.Module(body=body, type_ignores=[])
         else:
-            raise TypeError(
-                "build() expects a module, function, lambda, or statement sequence"
-            )
+            raise TypeError("build() expects a module, function, lambda, or statement sequence")
 
         self.blocks = {}
         self._next_id = 0
@@ -134,9 +130,7 @@ class CFGBuilder:
     def _new_block(self) -> int:
         self._check_budget()
         if len(self.blocks) >= _MAX_BLOCKS:
-            raise CFGBuildLimitError(
-                f"CFG exceeds the {_MAX_BLOCKS}-block limit"
-            )
+            raise CFGBuildLimitError(f"CFG exceeds the {_MAX_BLOCKS}-block limit")
         block_id = self._next_id
         self._next_id += 1
         self.blocks[block_id] = Block(block_id)
@@ -146,9 +140,7 @@ class CFGBuilder:
         self._check_budget()
         line = getattr(node, "lineno", None)
         if line is None:
-            location = getattr(node, "context_expr", None) or getattr(
-                node, "pattern", None
-            )
+            location = getattr(node, "context_expr", None) or getattr(node, "pattern", None)
             line = getattr(location, "lineno", 0)
         self.blocks[block_id].nodes.append(Node(kind, node, line))
 
@@ -205,9 +197,7 @@ class CFGBuilder:
         if isinstance(statement, ast.Raise):
             self._add_node(current, "stmt", statement)
             for handler in context.handlers:
-                self._route_transfer(
-                    current, handler.entry, handler.finalizers, context, "except"
-                )
+                self._route_transfer(current, handler.entry, handler.finalizers, context, "except")
             self._route_transfer(current, self._exit, (), context, "jump")
             return None
         if isinstance(statement, ast.Break):
@@ -240,9 +230,7 @@ class CFGBuilder:
         self._add_node(current, "stmt", statement)
         return current
 
-    def _build_if(
-        self, statement: ast.If, current: int, context: _Context
-    ) -> Optional[int]:
+    def _build_if(self, statement: ast.If, current: int, context: _Context) -> Optional[int]:
         self._add_node(current, "branch", statement.test)
         true_entry = self._new_block()
         false_entry = self._new_block()
@@ -253,18 +241,14 @@ class CFGBuilder:
         false_tail = self._build_sequence(statement.orelse, false_entry, context)
         return self._join((true_tail, false_tail))
 
-    def _build_while(
-        self, statement: ast.While, current: int, context: _Context
-    ) -> Optional[int]:
+    def _build_while(self, statement: ast.While, current: int, context: _Context) -> Optional[int]:
         header = self._new_block()
         self._add_edge(current, header, "fall")
         self._add_node(header, "branch", statement.test)
         body_entry = self._new_block()
         after = self._new_block()
         loop = _LoopTargets(after, header, context.finalizers)
-        body_context = _Context(
-            context.finalizers, context.handlers, context.loops + (loop,)
-        )
+        body_context = _Context(context.finalizers, context.handlers, context.loops + (loop,))
         self._add_edge(header, body_entry, "true", (statement.test, True))
 
         if statement.orelse:
@@ -293,9 +277,7 @@ class CFGBuilder:
         body_entry = self._new_block()
         after = self._new_block()
         loop = _LoopTargets(after, header, context.finalizers)
-        body_context = _Context(
-            context.finalizers, context.handlers, context.loops + (loop,)
-        )
+        body_context = _Context(context.finalizers, context.handlers, context.loops + (loop,))
         self._add_edge(header, body_entry, "next")
 
         if statement.orelse:
@@ -371,15 +353,11 @@ class CFGBuilder:
                 else_entry = self._new_block()
                 self._add_edge(try_end, else_entry, "fall")
                 else_context = _Context(finalizers, context.handlers, context.loops)
-                normal_tail = self._build_sequence(
-                    statement.orelse, else_entry, else_context
-                )
+                normal_tail = self._build_sequence(statement.orelse, else_entry, else_context)
             self._complete_try_path(normal_tail, after, final_frame)
         handler_context = _Context(finalizers, context.handlers, context.loops)
         for handler, target in zip(statement.handlers, handler_targets):
-            handler_tail = self._build_sequence(
-                handler.body, target.entry, handler_context
-            )
+            handler_tail = self._build_sequence(handler.body, target.entry, handler_context)
             self._complete_try_path(handler_tail, after, final_frame)
 
         return self._keep_join_if_reachable(after)
@@ -400,9 +378,7 @@ class CFGBuilder:
         )
         return true_entry
 
-    def _build_match(
-        self, statement: ast.Match, current: int, context: _Context
-    ) -> Optional[int]:
+    def _build_match(self, statement: ast.Match, current: int, context: _Context) -> Optional[int]:
         cases = statement.cases
         if not cases:
             return current
@@ -417,11 +393,7 @@ class CFGBuilder:
         ):
             self._add_node(case_entry, "branch", case)
             self._add_edge(case_entry, body_entry, "true")
-            next_case = (
-                case_entries[index + 1]
-                if index + 1 < len(case_entries)
-                else after
-            )
+            next_case = case_entries[index + 1] if index + 1 < len(case_entries) else after
             self._add_edge(case_entry, next_case, "false")
             tail = self._build_sequence(case.body, body_entry, context)
             if tail is not None:
@@ -515,10 +487,7 @@ class CFGBuilder:
             block.pred.clear()
         for block_id, block in self.blocks.items():
             for edge in block.succ:
-                if (
-                    edge.dst in self.blocks
-                    and block_id not in self.blocks[edge.dst].pred
-                ):
+                if edge.dst in self.blocks and block_id not in self.blocks[edge.dst].pred:
                     self.blocks[edge.dst].pred.append(block_id)
 
     def _check_budget(self) -> None:

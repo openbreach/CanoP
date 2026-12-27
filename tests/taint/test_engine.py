@@ -42,9 +42,7 @@ class TaintEngineTests(unittest.TestCase):
         self.assertTrue(all(finding["engine"] == "taint-v2" for finding in findings))
 
     def test_legacy_finding_shape_source_location_and_trace(self):
-        finding = self.analyze(
-            "import os\ncommand = input()\nos.system(command)\n"
-        )[0]
+        finding = self.analyze("import os\ncommand = input()\nos.system(command)\n")[0]
 
         self.assertEqual(
             set(finding),
@@ -80,11 +78,7 @@ class TaintEngineTests(unittest.TestCase):
         self.assertEqual(finding["col"], 1)
 
     def test_reports_shortest_trace_and_all_source_labels(self):
-        source = (
-            "import os, sys\n"
-            "value = input()\n"
-            "os.system(value + sys.argv[1])\n"
-        )
+        source = "import os, sys\nvalue = input()\nos.system(value + sys.argv[1])\n"
 
         findings = self.analyze(source)
 
@@ -99,9 +93,7 @@ class TaintEngineTests(unittest.TestCase):
         )
 
     def test_multiple_hits_with_same_label_report_a_single_label(self):
-        findings = self.analyze(
-            "import os\nos.system(input() + input())\n"
-        )
+        findings = self.analyze("import os\nos.system(input() + input())\n")
 
         self.assertEqual(len(findings), 1)
         finding = findings[0]
@@ -114,9 +106,7 @@ class TaintEngineTests(unittest.TestCase):
             "    cursor.execute(html.escape(input()))\n"
         )[0]
 
-        sanitizer = next(
-            step for step in finding["trace"] if step["kind"] == "sanitizer"
-        )
+        sanitizer = next(step for step in finding["trace"] if step["kind"] == "sanitizer")
         self.assertIn("xss", sanitizer["description"])
         self.assertIn("sql", sanitizer["description"])
         self.assertIn("escaped for xss", finding["message"].lower())
@@ -130,10 +120,7 @@ class TaintEngineTests(unittest.TestCase):
             "        os.system(command)\n"
         )[0]
         unpack_finding = self.analyze(
-            "import os\n"
-            "def run():\n"
-            "    command, other = input().split()\n"
-            "    os.system(command)\n"
+            "import os\ndef run():\n    command, other = input().split()\n    os.system(command)\n"
         )[0]
 
         self.assertIn(
@@ -198,27 +185,18 @@ class TaintEngineTests(unittest.TestCase):
             len(lines),
         )
         self.assertLessEqual(end - start, 12)
-        taint_result = next(
-            item
-            for item in sarif["runs"][0]["results"]
-            if item.get("codeFlows")
-        )
+        taint_result = next(item for item in sarif["runs"][0]["results"] if item.get("codeFlows"))
         flow_locations = taint_result["codeFlows"][0]["threadFlows"][0]["locations"]
         self.assertEqual(len(flow_locations), 12)
         self.assertTrue(
             all(
-                location["location"]["physicalLocation"]["region"]["startLine"]
-                >= 1
+                location["location"]["physicalLocation"]["region"]["startLine"] >= 1
                 for location in flow_locations
             )
         )
 
     def test_modes_and_low_confidence_sources(self):
-        source = (
-            "import os\n"
-            "value = os.environ['UNTRUSTED']\n"
-            "eval(value)\n"
-        )
+        source = "import os\nvalue = os.environ['UNTRUSTED']\neval(value)\n"
 
         self.assertEqual(self.analyze(source, "balanced"), [])
         deep = self.analyze(source, "deep")
@@ -296,8 +274,10 @@ class TaintEngineTests(unittest.TestCase):
 
         self.assertEqual([finding["line"] for finding in findings], [5])
         self.assertTrue(
-            any("analysis_skipped app.py:2: test-only function failure" in message
-                for message in logs.output)
+            any(
+                "analysis_skipped app.py:2: test-only function failure" in message
+                for message in logs.output
+            )
         )
 
     def test_oversized_cfg_is_skipped_without_losing_other_functions(self):
@@ -321,21 +301,15 @@ class TaintEngineTests(unittest.TestCase):
                 findings = TaintEngine().analyze_files(root)
 
         self.assertEqual([finding["line"] for finding in findings], [3])
-        self.assertTrue(
-            any("analysis_skipped generated.py:" in message for message in logs.output)
-        )
+        self.assertTrue(any("analysis_skipped generated.py:" in message for message in logs.output))
 
     def test_finding_order_is_deterministic_across_three_runs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "source"
             root.mkdir()
             report_path = root.parent / "report.json"
-            (root / "z.py").write_text(
-                "import os\nos.system(input())\n", encoding="utf-8"
-            )
-            (root / "a.py").write_text(
-                "eval(input())\nexec(input())\n", encoding="utf-8"
-            )
+            (root / "z.py").write_text("import os\nos.system(input())\n", encoding="utf-8")
+            (root / "a.py").write_text("eval(input())\nexec(input())\n", encoding="utf-8")
             outputs = []
             with patch(
                 "canop.semgrep_engine.is_semgrep_available",
@@ -394,27 +368,13 @@ class TaintEngineTests(unittest.TestCase):
             for index, (source_expr, source_import) in enumerate(source_cases):
                 for sink_index, (sink_call, sink_import) in enumerate(sink_cases):
                     pair = index * len(sink_cases) + sink_index
-                    imports = sorted(
-                        set(filter(None, (source_import, sink_import)))
-                    )
+                    imports = sorted(set(filter(None, (source_import, sink_import))))
                     prefix = "".join(f"{item}\n" for item in imports)
                     signature = "def run(cursor):\n"
-                    vulnerable = (
-                        f"{prefix}{signature}"
-                        f"    value = {source_expr}\n"
-                        f"    {sink_call}\n"
-                    )
-                    safe = (
-                        f"{prefix}{signature}"
-                        "    value = 'constant'\n"
-                        f"    {sink_call}\n"
-                    )
-                    (fixtures / f"vuln_{pair:02}.py").write_text(
-                        vulnerable, encoding="utf-8"
-                    )
-                    (fixtures / f"safe_{pair:02}.py").write_text(
-                        safe, encoding="utf-8"
-                    )
+                    vulnerable = f"{prefix}{signature}    value = {source_expr}\n    {sink_call}\n"
+                    safe = f"{prefix}{signature}    value = 'constant'\n    {sink_call}\n"
+                    (fixtures / f"vuln_{pair:02}.py").write_text(vulnerable, encoding="utf-8")
+                    (fixtures / f"safe_{pair:02}.py").write_text(safe, encoding="utf-8")
             json_path = root / "report.json"
             sarif_path = root / "report.sarif"
 
@@ -439,9 +399,7 @@ class TaintEngineTests(unittest.TestCase):
         self.assertEqual(unstyle(result.output).count("taint engine v2 (beta)"), 1)
         self.assertIn("findings", report)
         self.assertIn("severity_counts", report)
-        v2_findings = [
-            item for item in report["findings"] if item["engine"] == "taint-v2"
-        ]
+        v2_findings = [item for item in report["findings"] if item["engine"] == "taint-v2"]
         self.assertEqual(len(v2_findings), 30)
         required_keys = {
             "rule_id",
@@ -474,9 +432,7 @@ class TaintEngineTests(unittest.TestCase):
                     for step in finding["trace"]
                 )
             )
-            self.assertIn(finding["path"], {
-                f"vuln_{index:02}.py" for index in range(30)
-            })
+            self.assertIn(finding["path"], {f"vuln_{index:02}.py" for index in range(30)})
         self.assertEqual(sarif["version"], "2.1.0")
         self.assertTrue(sarif["$schema"].endswith("sarif-schema-2.1.0.json"))
         self.assertEqual(len(sarif["runs"]), 1)
@@ -496,34 +452,23 @@ class TaintEngineTests(unittest.TestCase):
             self.assertIn("uri", location["artifactLocation"])
             self.assertIsInstance(location["region"]["startLine"], int)
         self.assertEqual(
-            sum(
-                item["properties"]["engine"] == "taint-v2"
-                for item in sarif_results
-            ),
+            sum(item["properties"]["engine"] == "taint-v2" for item in sarif_results),
             30,
         )
         first_flow = next(
-            item
-            for item in sarif_results
-            if item["properties"]["engine"] == "taint-v2"
+            item for item in sarif_results if item["properties"]["engine"] == "taint-v2"
         )["codeFlows"][0]["threadFlows"][0]["locations"]
         self.assertEqual(first_flow[0]["location"]["message"]["text"], "Source: STDIN")
         self.assertEqual(first_flow[-1]["location"]["message"]["text"], "Sink: eval")
         self.assertTrue(
-            all(
-                "physicalLocation" in thread_location["location"]
-                for thread_location in first_flow
-            )
+            all("physicalLocation" in thread_location["location"] for thread_location in first_flow)
         )
-
 
     def test_cli_fail_on_high_uses_v2_findings(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "app.py").write_text(
-                "import sqlite3\n"
-                "def run(cursor):\n"
-                "    cursor.execute(input())\n",
+                "import sqlite3\ndef run(cursor):\n    cursor.execute(input())\n",
                 encoding="utf-8",
             )
             with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):

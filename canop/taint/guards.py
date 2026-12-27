@@ -98,9 +98,7 @@ def _access_paths(node: ast.AST) -> Iterable[str]:
         yield from _access_paths(child)
 
 
-def _mark_unknown(
-    node: ast.AST, env: Env, guard_name: str
-) -> None:
+def _mark_unknown(node: ast.AST, env: Env, guard_name: str) -> None:
     line = getattr(node, "lineno", 0)
     col = getattr(node, "col_offset", 0) + 1
     for variable in sorted(set(_access_paths(node))):
@@ -109,14 +107,10 @@ def _mark_unknown(
         prefixes = [root]
         for segment in parts[1:]:
             prefix = prefixes[-1]
-            prefixes.append(
-                prefix + segment if segment.startswith("[") else prefix + "." + segment
-            )
+            prefixes.append(prefix + segment if segment.startswith("[") else prefix + "." + segment)
         keys = set(prefixes)
         for key in env:
-            if (
-                variable == root and _is_descendant(key, root)
-            ) or _is_descendant(key, variable):
+            if (variable == root and _is_descendant(key, root)) or _is_descendant(key, variable):
                 keys.add(key)
         for key in sorted(keys):
             taint = env.get(key)
@@ -127,9 +121,7 @@ def _mark_unknown(
                 )
 
 
-def _is_regex_fullmatch(
-    call: ast.Call, ctx: TransferContext
-) -> Optional[ast.expr]:
+def _is_regex_fullmatch(call: ast.Call, ctx: TransferContext) -> Optional[ast.expr]:
     if len(call.args) < 2:
         return None
     name = _call_name(call.func)
@@ -138,10 +130,7 @@ def _is_regex_fullmatch(
     root = name.partition(".")[0]
     if root in ctx.params or root in ctx.shadowed_names:
         return None
-    if not any(
-        imported == "re" or imported.startswith("re.")
-        for imported in ctx.imports
-    ):
+    if not any(imported == "re" or imported.startswith("re.") for imported in ctx.imports):
         return None
     pattern = call.args[0]
     if (
@@ -179,9 +168,7 @@ def _apply_condition(
                 return False
             valid = holds == isinstance(operator, ast.In)
             if valid:
-                env[variable] = neutralize(
-                    env.get(variable, frozenset()), "*"
-                )
+                env[variable] = neutralize(env.get(variable, frozenset()), "*")
             return True
 
     if isinstance(node, ast.Call):
@@ -191,18 +178,13 @@ def _apply_condition(
             and _is_builtin_name("isinstance", ctx)
             and len(node.args) == 2
             and _type_names(node.args[1]) is not None
-            and all(
-                _is_builtin_name(name, ctx)
-                for name in _type_names(node.args[1]) or ()
-            )
+            and all(_is_builtin_name(name, ctx) for name in _type_names(node.args[1]) or ())
         ):
             variable = _access_path(node.args[0])
             if variable is None:
                 return False
             if holds:
-                env[variable] = neutralize(
-                    env.get(variable, frozenset()), "*"
-                )
+                env[variable] = neutralize(env.get(variable, frozenset()), "*")
             return True
 
         if isinstance(node.func, ast.Attribute) and not node.args and not node.keywords:
@@ -210,15 +192,11 @@ def _apply_condition(
             variable = _access_path(node.func.value)
             if variable is not None and method in {"isdigit", "isnumeric"}:
                 if holds:
-                    env[variable] = neutralize(
-                        env.get(variable, frozenset()), "*"
-                    )
+                    env[variable] = neutralize(env.get(variable, frozenset()), "*")
                 return True
             if variable is not None and method == "isalnum":
                 if holds:
-                    env[variable] = neutralize(
-                        env.get(variable, frozenset()), _VALIDATED_KINDS
-                    )
+                    env[variable] = neutralize(env.get(variable, frozenset()), _VALIDATED_KINDS)
                 return True
 
         fullmatch_value = _is_regex_fullmatch(node, ctx)
@@ -227,9 +205,7 @@ def _apply_condition(
             if variable is None:
                 return False
             if holds:
-                env[variable] = neutralize(
-                    env.get(variable, frozenset()), _VALIDATED_KINDS
-                )
+                env[variable] = neutralize(env.get(variable, frozenset()), _VALIDATED_KINDS)
             return True
 
     _mark_unknown(node, env, _guard_kind(node))

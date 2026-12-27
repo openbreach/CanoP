@@ -25,16 +25,11 @@ class FunctionSummaryTests(unittest.TestCase):
 
     def test_passthrough_helper_return_reaches_sink(self):
         findings = self.analyze(
-            "def identity(value):\n"
-            "    return value\n"
-            "def handler():\n"
-            "    eval(identity(input()))\n"
+            "def identity(value):\n    return value\ndef handler():\n    eval(identity(input()))\n"
         )
 
         self.assertEqual(len(findings), 1)
-        self.assertEqual(
-            findings[0]["rule_id"], "CANOP-TAINT-CODE-INJECTION"
-        )
+        self.assertEqual(findings[0]["rule_id"], "CANOP-TAINT-CODE-INJECTION")
 
     def test_helper_sanitizer_is_preserved_and_kind_specific(self):
         correct = self.analyze(
@@ -54,9 +49,7 @@ class FunctionSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(correct, [])
-        self.assertEqual(
-            [item["rule_id"] for item in wrong], ["CANOP-TAINT-CODE-INJECTION"]
-        )
+        self.assertEqual([item["rule_id"] for item in wrong], ["CANOP-TAINT-CODE-INJECTION"])
 
     def test_helper_sink_is_reported_at_call_site_with_helper_sink_trace(self):
         source = (
@@ -85,9 +78,7 @@ class FunctionSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(len(findings), 1)
-        summaries = [
-            item for item in findings[0]["trace"] if item["kind"] == "summary"
-        ]
+        summaries = [item for item in findings[0]["trace"] if item["kind"] == "summary"]
         self.assertGreaterEqual(len(summaries), 1)
         self.assertEqual(findings[0]["trace"][-1]["line"], 3)
 
@@ -136,11 +127,7 @@ class FunctionSummaryTests(unittest.TestCase):
 
     def test_redefined_function_nodes_keep_qualified_name_lookup(self):
         findings = self.analyze(
-            "import os\n"
-            "def handler():\n"
-            "    pass\n"
-            "def handler():\n"
-            "    os.system(input())\n"
+            "import os\ndef handler():\n    pass\ndef handler():\n    os.system(input())\n"
         )
 
         self.assertEqual(len(findings), 1)
@@ -207,20 +194,14 @@ class FunctionSummaryTests(unittest.TestCase):
 
     def test_constant_return_does_not_inherit_argument_taint(self):
         findings = self.analyze(
-            "def constant(value):\n"
-            "    return 'safe'\n"
-            "def handler():\n"
-            "    eval(constant(input()))\n"
+            "def constant(value):\n    return 'safe'\ndef handler():\n    eval(constant(input()))\n"
         )
 
         self.assertEqual(findings, [])
 
     def test_real_source_inside_helper_is_retained(self):
         findings = self.analyze(
-            "def source():\n"
-            "    return input()\n"
-            "def handler():\n"
-            "    eval(source())\n"
+            "def source():\n    return input()\ndef handler():\n    eval(source())\n"
         )
 
         self.assertEqual(len(findings), 1)
@@ -261,9 +242,7 @@ class FunctionSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(len(findings), 1)
-        sanitizer = next(
-            step for step in findings[0]["trace"] if step["kind"] == "sanitizer"
-        )
+        sanitizer = next(step for step in findings[0]["trace"] if step["kind"] == "sanitizer")
         self.assertIn("xss", sanitizer["description"])
         self.assertIn("sql", sanitizer["description"])
 
@@ -286,10 +265,7 @@ class FunctionSummaryTests(unittest.TestCase):
                 "CANOP-TAINT-COMMAND-INJECTION",
             ),
             (
-                "def helper(value):\n"
-                "    open(value)\n"
-                "def handler():\n"
-                "    helper(input())\n",
+                "def helper(value):\n    open(value)\ndef handler():\n    helper(input())\n",
                 "py.open",
             ),
             (
@@ -305,8 +281,10 @@ class FunctionSummaryTests(unittest.TestCase):
             with self.subTest(rule_id=rule_id):
                 findings = self.analyze(source)
                 self.assertEqual([item["rule_id"] for item in findings], [rule_id])
-                expected_line = 5 if "cursor" in source or "requests" in source else (
-                    5 if "import os" in source else 4
+                expected_line = (
+                    5
+                    if "cursor" in source or "requests" in source
+                    else (5 if "import os" in source else 4)
                 )
                 self.assertEqual(findings[0]["line"], expected_line)
 
@@ -322,10 +300,7 @@ class FunctionSummaryTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
 
     def test_unresolved_call_keeps_default_taint_propagation(self):
-        findings = self.analyze(
-            "def handler():\n"
-            "    eval(unresolved(input()))\n"
-        )
+        findings = self.analyze("def handler():\n    eval(unresolved(input()))\n")
 
         self.assertEqual(len(findings), 1)
 
@@ -364,10 +339,8 @@ class FunctionSummaryTests(unittest.TestCase):
         self.assertEqual(FuncSummary.from_json(json.loads(serialized)), summary)
 
     def test_function_summary_limits_sink_claims_per_parameter(self):
-        source = (
-            "import os\n"
-            "def helper(value):\n"
-            + "".join("    os.system(value)\n" for _ in range(10))
+        source = "import os\ndef helper(value):\n" + "".join(
+            "    os.system(value)\n" for _ in range(10)
         )
         module = ast.parse(source)
         specs = TaintSpecs.load(Path(__file__).parents[2] / "canop" / "rules")
@@ -395,16 +368,11 @@ class FunctionSummaryTests(unittest.TestCase):
         self.assertLessEqual(count, 3)
 
     def test_large_file_summaries_complete_under_one_second(self):
-        source = "".join(
-            f"def helper_{index}(value):\n    return value\n"
-            for index in range(500)
-        )
+        source = "".join(f"def helper_{index}(value):\n    return value\n" for index in range(500))
         module = ast.parse(source)
         specs = TaintSpecs.load(Path(__file__).parents[2] / "canop" / "rules")
         started = time.monotonic()
-        summaries = build_function_summaries(
-            module, specs, import_map=ImportMap.build(module)
-        )
+        summaries = build_function_summaries(module, specs, import_map=ImportMap.build(module))
         elapsed = time.monotonic() - started
 
         self.assertEqual(len(summaries.summaries), 500)

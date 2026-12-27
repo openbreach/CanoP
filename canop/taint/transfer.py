@@ -67,13 +67,13 @@ class TransferContext:
     local_names: Set[str]
     taint_mode: str = "balanced"
     module: Optional[ast.Module] = None
-    summary_resolver: Optional[
-        Callable[[ast.Call], Optional[FunctionSummary]]
-    ] = None
+    summary_resolver: Optional[Callable[[ast.Call], Optional[FunctionSummary]]] = None
 
     @classmethod
     def from_module(
-        cls, module: ast.Module, scope: Optional[ast.AST] = None,
+        cls,
+        module: ast.Module,
+        scope: Optional[ast.AST] = None,
         specs: Optional[TaintSpecs] = None,
         import_map: Optional[ImportMap] = None,
         taint_mode: str = "balanced",
@@ -169,9 +169,7 @@ def _node_name(node: ast.AST) -> str:
     return ""
 
 
-def _assigned_names(
-    scope: ast.AST, include_imports: bool = False
-) -> Set[str]:
+def _assigned_names(scope: ast.AST, include_imports: bool = False) -> Set[str]:
     names: Set[str] = set()
     stack = [scope]
     while stack:
@@ -185,16 +183,9 @@ def _assigned_names(
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
             names.add(node.id)
         elif include_imports and isinstance(node, ast.Import):
-            names.update(
-                item.asname or item.name.split(".", 1)[0]
-                for item in node.names
-            )
+            names.update(item.asname or item.name.split(".", 1)[0] for item in node.names)
         elif include_imports and isinstance(node, ast.ImportFrom):
-            names.update(
-                item.asname or item.name
-                for item in node.names
-                if item.name != "*"
-            )
+            names.update(item.asname or item.name for item in node.names if item.name != "*")
         stack.extend(ast.iter_child_nodes(node))
     return names
 
@@ -250,10 +241,7 @@ def _module_collection_constants(module: ast.Module) -> Set[str]:
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name):
             targets = node.targets
             value_name = node.value.id
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.value, ast.Name)
-        ):
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.value, ast.Name):
             targets = [node.target]
             value_name = node.value.id
         else:
@@ -356,11 +344,7 @@ def _is_descendant(path: str, parent: str) -> bool:
 
 
 def _descendant_keys(env: Env, parent: str) -> Iterable[str]:
-    return (
-        key
-        for key in env
-        if _is_descendant(key, parent)
-    )
+    return (key for key in env if _is_descendant(key, parent))
 
 
 def _read_path(path: str, env: Env) -> Taint:
@@ -388,9 +372,7 @@ def _source_taint(spec, node: ast.AST) -> Taint:
     return frozenset({item})
 
 
-def _record_hop(
-    taint: Taint, node: ast.AST, variable: str, note: str
-) -> Taint:
+def _record_hop(taint: Taint, node: ast.AST, variable: str, note: str) -> Taint:
     if not taint:
         return CLEAN
     return extend_trace(
@@ -488,8 +470,7 @@ def _match_sanitizer(dotted: str, ctx: TransferContext):
     if canonical in {"int", "float", "bool"}:
         return spec
     if any(
-        canonical.startswith(imported + ".") or canonical == imported
-        for imported in ctx.imports
+        canonical.startswith(imported + ".") or canonical == imported for imported in ctx.imports
     ):
         return spec
     return None
@@ -525,11 +506,7 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             eval_expr(expr.slice, env, ctx)
         else:
             path = _access_path(expr)
-            result = (
-                _read_path(path, env)
-                if path is not None
-                else eval_expr(expr.value, env, ctx)
-            )
+            result = _read_path(path, env) if path is not None else eval_expr(expr.value, env, ctx)
         return _record_hop(result, expr, _expr_label(expr), "propagation")
     if isinstance(expr, ast.Call):
         dotted = _node_name(expr.func)
@@ -564,9 +541,7 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
                 if summary is not None:
                     mapped = map_summary_arguments(expr, summary, env, ctx)
                     result = summary.intrinsic_return
-                    for parameter_index, neutralized_kinds in (
-                        summary.param_to_return.items()
-                    ):
+                    for parameter_index, neutralized_kinds in summary.param_to_return.items():
                         argument_taint = mapped.get(parameter_index, CLEAN)
                         result = join(
                             result,
@@ -580,10 +555,7 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
                     )
                     result = frozenset(
                         item
-                        if sum(
-                            trace_hop.note.startswith("summary")
-                            for trace_hop in item.trace
-                        )
+                        if sum(trace_hop.note.startswith("summary") for trace_hop in item.trace)
                         >= 3
                         else next(iter(extend_trace(frozenset({item}), hop)))
                         for item in result
@@ -639,8 +611,7 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             result = join(
                 eval_expr(expr.elt, local_env, ctx),
                 join(
-                    eval_expr(expr.generators[0].iter, env, ctx)
-                    if expr.generators else CLEAN,
+                    eval_expr(expr.generators[0].iter, env, ctx) if expr.generators else CLEAN,
                     CLEAN,
                 ),
             )
@@ -662,9 +633,7 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             expressions.append(expr.format_spec)
         return _join_expressions(expressions, env, ctx, expr)
     if isinstance(expr, ast.IfExp):
-        return _join_expressions(
-            (expr.test, expr.body, expr.orelse), env, ctx, expr
-        )
+        return _join_expressions((expr.test, expr.body, expr.orelse), env, ctx, expr)
     if isinstance(expr, ast.BoolOp):
         return _join_expressions(expr.values, env, ctx, expr)
     if isinstance(expr, ast.BinOp):
@@ -923,9 +892,7 @@ def _statement_expressions(node: ast.AST) -> Iterable[ast.expr]:
             yield node.cause
 
 
-def _walk_calls(
-    node: ast.AST, env: Env, ctx: TransferContext
-) -> Iterable[ast.Call]:
+def _walk_calls(node: ast.AST, env: Env, ctx: TransferContext) -> Iterable[ast.Call]:
     if isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return
     if isinstance(node, ast.NamedExpr):
@@ -949,9 +916,7 @@ def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> 
             and keyword.value.value is True
             for keyword in call.keywords
         )
-        return shell or not call.args or not isinstance(
-            call.args[0], (ast.List, ast.Tuple)
-        )
+        return shell or not call.args or not isinstance(call.args[0], (ast.List, ast.Tuple))
     if spec.condition == "unsafe_loader":
         for keyword in call.keywords:
             if keyword.arg != "Loader":
@@ -998,9 +963,7 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
                         for item in hits:
                             line = getattr(call, "lineno", 0)
                             col = getattr(call, "col_offset", 0)
-                            trace = item.trace + (
-                                Hop(line, dotted, "sink", col + 1),
-                            )
+                            trace = item.trace + (Hop(line, dotted, "sink", col + 1),)
                             _merge_finding(
                                 findings,
                                 RawFinding(spec.id, spec, call, (item,), trace),
@@ -1019,9 +982,7 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
     )
 
 
-def _summary_call_findings(
-    call: ast.Call, env: Env, ctx: TransferContext
-) -> List[RawFinding]:
+def _summary_call_findings(call: ast.Call, env: Env, ctx: TransferContext) -> List[RawFinding]:
     if ctx.summary_resolver is None:
         return []
     summary = ctx.summary_resolver(call)
@@ -1053,9 +1014,7 @@ def _summary_call_findings(
                     continue
                 trace = list(item.trace)
                 for hop in (call_hop, *sink_hit.path):
-                    summary_count = sum(
-                        existing.note.startswith("summary") for existing in trace
-                    )
+                    summary_count = sum(existing.note.startswith("summary") for existing in trace)
                     if hop.note.startswith("summary") and summary_count >= 3:
                         continue
                     trace.append(hop)
@@ -1081,9 +1040,7 @@ def _summary_call_findings(
     return findings
 
 
-def _merge_finding(
-    findings: Dict[Tuple[str, int, int], RawFinding], finding: RawFinding
-) -> None:
+def _merge_finding(findings: Dict[Tuple[str, int, int], RawFinding], finding: RawFinding) -> None:
     line = getattr(finding.node, "lineno", 0)
     col = getattr(finding.node, "col_offset", 0)
     key = (finding.rule_id, line, col)
@@ -1094,22 +1051,14 @@ def _merge_finding(
     updated_hits = list(previous.hits)
     for item in finding.hits:
         matched_index = next(
-            (
-                index
-                for index, previous_item in enumerate(updated_hits)
-                if previous_item == item
-            ),
+            (index for index, previous_item in enumerate(updated_hits) if previous_item == item),
             None,
         )
         if matched_index is None:
             updated_hits.append(item)
         elif _trace_key(item.trace) < _trace_key(updated_hits[matched_index].trace):
             updated_hits[matched_index] = item
-    selected = (
-        finding
-        if _trace_key(finding.trace) < _trace_key(previous.trace)
-        else previous
-    )
+    selected = finding if _trace_key(finding.trace) < _trace_key(previous.trace) else previous
     findings[key] = RawFinding(
         previous.rule_id,
         previous.spec,

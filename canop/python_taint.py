@@ -63,28 +63,72 @@ SOURCE_ATTRIBUTES = (
 )
 
 SINKS = {
-    "eval": ("CANOP-TAINT-CODE-INJECTION", "CRITICAL", "CWE-95",
-             "Use ast.literal_eval() or structured parsing"),
-    "exec": ("CANOP-TAINT-CODE-INJECTION", "CRITICAL", "CWE-95",
-             "Remove exec() and use structured dispatch"),
-    "os.system": ("CANOP-TAINT-COMMAND-INJECTION", "CRITICAL", "CWE-78",
-                  "Use subprocess.run() with a list and shell=False"),
-    "os.popen": ("CANOP-TAINT-COMMAND-INJECTION", "CRITICAL", "CWE-78",
-                 "Use subprocess.run() with a list and shell=False"),
-    "subprocess.run": ("CANOP-TAINT-COMMAND-INJECTION", "CRITICAL", "CWE-78",
-                       "Pass command arguments as a list and keep shell=False"),
-    "subprocess.call": ("CANOP-TAINT-COMMAND-INJECTION", "CRITICAL", "CWE-78",
-                        "Pass command arguments as a list and keep shell=False"),
-    "subprocess.check_call": ("CANOP-TAINT-COMMAND-INJECTION", "CRITICAL", "CWE-78",
-                              "Pass command arguments as a list and keep shell=False"),
-    "subprocess.check_output": ("CANOP-TAINT-COMMAND-INJECTION", "CRITICAL", "CWE-78",
-                                "Pass command arguments as a list and keep shell=False"),
-    "subprocess.Popen": ("CANOP-TAINT-COMMAND-INJECTION", "CRITICAL", "CWE-78",
-                         "Pass command arguments as a list and keep shell=False"),
-    "cursor.execute": ("CANOP-TAINT-SQL-INJECTION", "HIGH", "CWE-89",
-                       "Use parameter placeholders and pass values separately"),
-    "connection.execute": ("CANOP-TAINT-SQL-INJECTION", "HIGH", "CWE-89",
-                           "Use parameter placeholders and pass values separately"),
+    "eval": (
+        "CANOP-TAINT-CODE-INJECTION",
+        "CRITICAL",
+        "CWE-95",
+        "Use ast.literal_eval() or structured parsing",
+    ),
+    "exec": (
+        "CANOP-TAINT-CODE-INJECTION",
+        "CRITICAL",
+        "CWE-95",
+        "Remove exec() and use structured dispatch",
+    ),
+    "os.system": (
+        "CANOP-TAINT-COMMAND-INJECTION",
+        "CRITICAL",
+        "CWE-78",
+        "Use subprocess.run() with a list and shell=False",
+    ),
+    "os.popen": (
+        "CANOP-TAINT-COMMAND-INJECTION",
+        "CRITICAL",
+        "CWE-78",
+        "Use subprocess.run() with a list and shell=False",
+    ),
+    "subprocess.run": (
+        "CANOP-TAINT-COMMAND-INJECTION",
+        "CRITICAL",
+        "CWE-78",
+        "Pass command arguments as a list and keep shell=False",
+    ),
+    "subprocess.call": (
+        "CANOP-TAINT-COMMAND-INJECTION",
+        "CRITICAL",
+        "CWE-78",
+        "Pass command arguments as a list and keep shell=False",
+    ),
+    "subprocess.check_call": (
+        "CANOP-TAINT-COMMAND-INJECTION",
+        "CRITICAL",
+        "CWE-78",
+        "Pass command arguments as a list and keep shell=False",
+    ),
+    "subprocess.check_output": (
+        "CANOP-TAINT-COMMAND-INJECTION",
+        "CRITICAL",
+        "CWE-78",
+        "Pass command arguments as a list and keep shell=False",
+    ),
+    "subprocess.Popen": (
+        "CANOP-TAINT-COMMAND-INJECTION",
+        "CRITICAL",
+        "CWE-78",
+        "Pass command arguments as a list and keep shell=False",
+    ),
+    "cursor.execute": (
+        "CANOP-TAINT-SQL-INJECTION",
+        "HIGH",
+        "CWE-89",
+        "Use parameter placeholders and pass values separately",
+    ),
+    "connection.execute": (
+        "CANOP-TAINT-SQL-INJECTION",
+        "HIGH",
+        "CWE-89",
+        "Use parameter placeholders and pass values separately",
+    ),
 }
 
 
@@ -176,7 +220,10 @@ class PythonTaintAnalyzer:
 
         ignore_patterns = _load_ignore_patterns(root)
         for path in sorted(root.rglob("*.py")):
-            if any(part in {".git", ".venv", "venv", "__pycache__", "build", "dist"} for part in path.parts):
+            if any(
+                part in {".git", ".venv", "venv", "__pycache__", "build", "dist"}
+                for part in path.parts
+            ):
                 continue
             rel = path.relative_to(root).as_posix()
             if ignore_patterns and _is_ignored(rel, ignore_patterns):
@@ -202,7 +249,11 @@ class PythonTaintAnalyzer:
 
         # Module-level analysis catches scripts and top-level Flask handlers.
         yield from self._analyze_statements(
-            [node for node in tree.body if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))],
+            [
+                node
+                for node in tree.body
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            ],
             path,
             lines,
             {},
@@ -302,7 +353,10 @@ class PythonTaintAnalyzer:
             yield from self._analyze_node(statement, path, lines, env)
 
             for child in ast.iter_child_nodes(statement):
-                if isinstance(child, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try)):
+                if isinstance(
+                    child,
+                    (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try),
+                ):
                     yield from self._analyze_node(child, path, lines, env)
 
     def _analyze_node(
@@ -320,10 +374,7 @@ class PythonTaintAnalyzer:
                 continue
 
             sink_name, is_shell_sink = sink_info
-            argument_states = [
-                self._expression_state(argument, env)
-                for argument in child.args
-            ]
+            argument_states = [self._expression_state(argument, env) for argument in child.args]
 
             if sink_name.startswith("subprocess.") or sink_name in {"os.system", "os.popen"}:
                 if sink_name.startswith("subprocess.") and not _is_shell_true(child):
@@ -336,15 +387,18 @@ class PythonTaintAnalyzer:
 
             rule_id, severity, cwe, fix_hint = SINKS[sink_name]
             source_line = getattr(child, "lineno", 1)
-            trace = [{
-                "kind": "source",
-                "origin": tainted.origin,
-                "line": source_line,
-            }, {
-                "kind": "sink",
-                "name": sink_name,
-                "line": getattr(child, "lineno", 1),
-            }]
+            trace = [
+                {
+                    "kind": "source",
+                    "origin": tainted.origin,
+                    "line": source_line,
+                },
+                {
+                    "kind": "sink",
+                    "name": sink_name,
+                    "line": getattr(child, "lineno", 1),
+                },
+            ]
 
             yield {
                 "rule_id": rule_id,
@@ -370,4 +424,3 @@ class PythonTaintAnalyzer:
                 "engine": "taint",
                 "taint_mode": "balanced",
             }
-
