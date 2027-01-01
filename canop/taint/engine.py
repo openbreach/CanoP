@@ -5,6 +5,7 @@ import logging
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -210,8 +211,12 @@ class TaintEngine:
 
     def _analyze_in_processes(self, tasks: List[Tuple[Path, str]], jobs: int) -> List[dict]:
         findings: List[dict] = []
+        # Forking would copy the caller's logging setup and could deadlock on its threads.
         with ProcessPoolExecutor(
-            jobs, initializer=_start_worker, initargs=(self.taint_mode,)
+            jobs,
+            mp_context=get_context("spawn"),
+            initializer=_start_worker,
+            initargs=(self.taint_mode,),
         ) as pool:
             for found, handlers, messages in pool.map(_run_worker, tasks):
                 findings.extend(found)
