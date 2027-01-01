@@ -377,7 +377,7 @@ class FieldSensitivityTests(unittest.TestCase):
 
         self.assertEqual(rule_ids(source), [])
 
-    def test_attribute_fields_do_not_taint_siblings_or_cross_functions(self):
+    def test_attribute_fields_taint_other_methods_but_not_siblings(self):
         source = (
             "class Worker:\n"
             "    def first(self):\n"
@@ -387,7 +387,7 @@ class FieldSensitivityTests(unittest.TestCase):
             "        eval(self.value)\n"
         )
 
-        self.assertEqual(rule_ids(source), [])
+        self.assertEqual([(item["line"]) for item in analyze(source)], [6])
 
     def test_nested_constant_fields_are_tracked_to_depth_two(self):
         source = (
