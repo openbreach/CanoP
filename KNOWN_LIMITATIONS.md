@@ -19,8 +19,13 @@ CanoP scans Python files only. See the language table in the [README](README.md#
 - **Modeled calls only:** only the sources, sinks, and sanitizers in `canop/rules/taint-*.yml` are recognized.
 - **Lower-confidence sources:** environment variables and HTTP responses are only treated as untrusted with `--taint-mode deep`.
 
+- **Requests to a fixed host:** these are not reported as SSRF when untrusted input only changes the path or query, as in `requests.get("https://api.example.com/" + x)`.
+- **HTML responses:** text is not reported when it passed through a function from another file, because that function may escape it.
+
 ## Data flow
 
+- **Branches that never run:** conditions are not evaluated, so code behind an always-false check can still be reported.
+- **Unusual validation:** custom checks that CanoP does not recognize can cause false positives.
 - **Implicit flows:** choosing between fixed values based on untrusted input is not reported.
 
 ## Not checked

@@ -342,8 +342,13 @@ class CallResolver:
                 continue
             self._pass_references(call, target, summary, env, ctx)
             mapped = map_summary_arguments(call, summary, env, ctx, target.skip)
-            for index, slot in enumerate(summary.slots, len(summary.params)):
-                mapped[index] = self._slot_taint(slot, target, env, ctx)
+            if summary.slots:
+                fields = _field_taints(target.receiver, env)
+                for index, slot in enumerate(summary.slots, len(summary.params)):
+                    if slot.startswith("self:") and target.receiver and not target.constructs:
+                        mapped[index] = fields(slot[len("self:") :])
+                    else:
+                        mapped[index] = self._slot_taint(slot, target, env, ctx)
             result.append(Applied(target, summary, mapped))
         return result
 
@@ -626,6 +631,29 @@ class CallResolver:
             found |= visible
             scope = self.table.functions[scope].encloser
         return env
+
+
+def _field_taints(receiver: str, env: Env) -> Callable[[str], Taint]:
+    """Read many fields of one object without searching the environment each time."""
+    if not receiver:
+        return lambda name: CLEAN
+    whole = CLEAN
+    groups: Dict[str, Env] = {}
+    prefix = receiver + "."
+    for key, value in env.items():
+        if not value:
+            continue
+        if key == receiver or _is_descendant(receiver, key):
+            whole = join(whole, value)
+        elif key.startswith(prefix):
+            root = _path_root(key[len(prefix) :])
+            groups.setdefault(root, {})[key] = value
+
+    def read(name: str) -> Taint:
+        found = groups.get(_path_root(name))
+        return whole if found is None else join(whole, _read_path(prefix + name, found))
+
+    return read
 
 
 def strip_receiver(reference: Item) -> Item:

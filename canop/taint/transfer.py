@@ -19,6 +19,11 @@ from typing import (
 
 from .lattice import (
     CLEAN,
+    NOT_TEXT,
+    OPAQUE,
+    PATH_OBJECT,
+    RELATIVE,
+    RESOLVED,
     Env,
     Hop,
     Item,
@@ -28,6 +33,7 @@ from .lattice import (
     is_hit,
     join,
     neutralize,
+    without_facts,
 )
 from .python_models import ImportMap, is_clean_context_call, local_imports
 from .specs import SinkSpec, TaintSpecs
@@ -54,6 +60,26 @@ _SQL_STATEMENT = re.compile(
 )
 # SQLAlchemy methods that send their arguments as bound parameters.
 _SQL_BINDING_METHODS = frozenset({"filter_by", "ilike", "in_", "like", "not_in", "notin_"})
+_PATH_CONSTRUCTORS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath"})
+_PATH_RESOLVERS = frozenset({"os.path.abspath", "os.path.normpath", "os.path.realpath"})
+# Calls that return their input as text without escaping it.
+_TEXT_FUNCTIONS = frozenset(
+    {"str", "next", "list", "sorted", "reversed", "iter", "urllib.parse.unquote"}
+    | {"urllib.parse.unquote_plus", "html.unescape", "base64.b64decode"}
+    | {"base64.urlsafe_b64decode"}
+)
+_TEXT_METHODS = frozenset(
+    {"capitalize", "casefold", "decode", "encode", "expandtabs", "format", "get", "getlist"}
+    | {"items", "join", "keys", "ljust", "lower", "lstrip", "partition", "pop", "removeprefix"}
+    | {"removesuffix", "replace", "rjust", "rpartition", "rsplit", "rstrip", "split"}
+    | {"splitlines", "strip", "swapcase", "title", "upper", "values", "zfill"}
+)
+# Returned from a Flask view, these are sent as JSON.
+_JSON_SOURCES = frozenset({"flask.request.json", "flask.request.get_json"})
+# Request attributes set by the server, or limited to the current site.
+_SERVER_ATTRIBUTES = frozenset({"method", "resolver_match", "session", "site", "user"})
+_FIXED_HOST = re.compile(r"https?://[^/?#\\@]+[/?#]", re.IGNORECASE)
+_LOCAL_URL = re.compile(r"/[^/\\]")
 
 
 class AppliedCall(Protocol):
@@ -105,6 +131,11 @@ class TransferContext:
     scope_name: str = ""
     # Parameters whose in-place changes are visible to the caller.
     symbolic_params: Dict[str, str] = field(default_factory=dict)
+    scope: Optional[ast.AST] = None
+    # Names bound once at module level to text known before the scan.
+    module_strings: Dict[str, str] = field(default_factory=dict)
+    # The return value is sent to the browser as HTML.
+    html_view: bool = False
 
     @classmethod
     def from_module(
@@ -173,6 +204,10 @@ class TransferContext:
             local_names,
             taint_mode if base_context is None else base_context.taint_mode,
             module,
+            scope=scope,
+            module_strings=(
+                _module_strings(module) if base_context is None else base_context.module_strings
+            ),
         )
 
     def resolve(self, dotted: str) -> str:
@@ -349,6 +384,92 @@ def _module_collection_constants(module: ast.Module) -> Set[str]:
     return constants
 
 
+def _module_strings(module: ast.Module) -> Dict[str, str]:
+    bindings: Dict[str, int] = {}
+    for node in ast.walk(module):
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            bindings[node.id] = bindings.get(node.id, 0) + 1
+    strings: Dict[str, str] = {}
+    for statement in module.body:
+        if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
+            continue
+        target = statement.targets[0]
+        if isinstance(target, ast.Name) and bindings[target.id] == 1:
+            text, complete = _leading_text(_text_parts(statement.value), strings)
+            if complete:
+                strings[target.id] = text
+    return strings
+
+
+def _text_parts(node: ast.AST) -> List[ast.AST]:
+    """Split string building into its parts, from left to right."""
+    if isinstance(node, ast.JoinedStr):
+        return list(node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return [*_text_parts(node.left), *_text_parts(node.right)]
+    return [node]
+
+
+def _leading_text(parts: Sequence[ast.AST], strings: Mapping[str, str]) -> Tuple[str, bool]:
+    """Return the known text at the start, and whether all parts are known."""
+    text = ""
+    for part in parts:
+        if isinstance(part, ast.FormattedValue) and part.format_spec is None:
+            part = part.value
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            text += part.value
+        elif isinstance(part, ast.Name) and part.id in strings:
+            text += strings[part.id]
+        else:
+            return text, False
+    return text, True
+
+
+def _known_strings(ctx: TransferContext) -> Mapping[str, str]:
+    hidden = (ctx.params | ctx.local_names) & ctx.module_strings.keys()
+    if not hidden:
+        return ctx.module_strings
+    return {name: text for name, text in ctx.module_strings.items() if name not in hidden}
+
+
+def _facts_after(prefix: str, seen: str) -> Set[str]:
+    """Return what text placed after a fixed prefix can no longer change."""
+    facts = {RELATIVE}
+    if _FIXED_HOST.match(prefix) or "?" in seen or "#" in seen:
+        facts |= {"redirect", "ssrf"}
+    elif _LOCAL_URL.match(prefix):
+        facts.add("redirect")
+    return facts
+
+
+def _build_text(parts: Sequence[ast.AST], env: Env, ctx: TransferContext, node: ast.AST) -> Taint:
+    """Join string parts, keeping track of what the text before each one fixes."""
+    strings = _known_strings(ctx)
+    result = CLEAN
+    seen = ""
+    fixed = False
+    for index, part in enumerate(parts):
+        taint = eval_expr(part, env, ctx)
+        if taint and (fixed or seen):
+            prefix, _ = _leading_text(parts[:index], strings)
+            taint = neutralize(taint, _facts_after(prefix, seen))
+        result = join(result, taint)
+        text, complete = _leading_text([part], strings)
+        if complete:
+            seen += text
+        elif not taint:
+            fixed = True
+    return _record_hop(without_facts(result, {NOT_TEXT}), node, _expr_label(node), "propagation")
+
+
+def _format_text(template: ast.AST, values: Taint, mark: str, ctx: TransferContext) -> Taint:
+    """Apply what a template's leading text fixes to the values inserted in it."""
+    values = without_facts(values, {NOT_TEXT})
+    text, _ = _leading_text(_text_parts(template), _known_strings(ctx))
+    prefix = text.partition(mark)[0]
+    return neutralize(values, _facts_after(prefix, prefix)) if prefix else values
+
+
 def _access_path(node: ast.AST) -> Optional[str]:
     if isinstance(node, ast.Name):
         return node.id
@@ -427,7 +548,7 @@ def _read_path(path: str, env: Env) -> Taint:
         prefix += segment if segment.startswith("[") else "." + segment
         result = join(result, env.get(prefix, CLEAN))
     for key in _descendant_keys(env, path):
-        result = join(result, env[key])
+        result = join(result, neutralize(env[key], NOT_TEXT))
     return result
 
 
@@ -552,6 +673,7 @@ def _mutate_receiver(call: ast.Call, env: Env, ctx: TransferContext) -> None:
         return
     value = _argument_taint(call, env, ctx)
     if value:
+        value = neutralize(value, NOT_TEXT)
         value = _record_hop(value, call, path, "stored by " + call.func.attr)
         env[path] = join(env.get(path, CLEAN), value)
         record_mutation(path, value, env, ctx)
@@ -589,12 +711,18 @@ def _match_sanitizer(dotted: str, ctx: TransferContext):
     return None
 
 
+def _is_session(dotted: str, ctx: TransferContext) -> bool:
+    """Flask signs session data, so users cannot change what the server stored."""
+    canonical = ctx.resolve(dotted)
+    return canonical == "flask.session" or canonical.startswith("flask.session.")
+
+
 def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
     """Evaluate an expression to taint, applying source and sanitizer models."""
     if isinstance(expr, ast.Constant):
         return CLEAN
     if isinstance(expr, ast.Name):
-        return _read_path(expr.id, env)
+        return CLEAN if _is_session(expr.id, ctx) else _read_path(expr.id, env)
     if isinstance(expr, ast.Compare):
         for child in (expr.left, *expr.comparators):
             eval_expr(child, env, ctx)
@@ -602,9 +730,20 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
     if isinstance(expr, (ast.Attribute, ast.Subscript)):
         dotted = _node_name(expr)
         if dotted:
+            if _is_session(dotted, ctx):
+                return CLEAN
+            if "request" in ctx.params and dotted not in env:
+                root, _, attribute = dotted.partition(".")
+                if root == "request" and attribute.partition(".")[0] in _SERVER_ATTRIBUTES:
+                    return CLEAN
+                if dotted == "request.path":
+                    return neutralize(_read_path("request", env), "redirect")
             source = ctx.specs.match_source(dotted, "attr", ctx)
             if source is not None:
-                return _source_taint(source, expr)
+                taint = _source_taint(source, expr)
+                if isinstance(expr, ast.Attribute) and source.name in _JSON_SOURCES:
+                    return neutralize(taint, NOT_TEXT)
+                return taint
         if isinstance(expr, ast.Subscript):
             path = _access_path(expr)
             if path is not None:
@@ -617,6 +756,7 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
                     else eval_expr(expr.value, env, ctx)
                 )
             eval_expr(expr.slice, env, ctx)
+            result = without_facts(result, {NOT_TEXT})
         else:
             path = _access_path(expr)
             result = _read_path(path, env) if path is not None else eval_expr(expr.value, env, ctx)
@@ -631,13 +771,16 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
         _mutate_receiver(expr, env, ctx)
         dotted = _node_name(expr.func)
         if dotted:
+            if dotted == "request.get_full_path" and "request" in ctx.params:
+                return neutralize(_read_path("request", env), "redirect")
             source = ctx.specs.match_source(dotted, "call", ctx)
             if source is not None:
-                return _source_taint(source, expr)
+                taint = _source_taint(source, expr)
+                return neutralize(taint, NOT_TEXT) if source.name in _JSON_SOURCES else taint
 
             sanitizer = _match_sanitizer(dotted, ctx)
             if sanitizer is not None:
-                value = eval_expr(expr.args[0], env, ctx) if expr.args else CLEAN
+                value = _argument_taint(expr, env, ctx)
                 canonical = ctx.resolve(dotted)
                 if canonical in {"int", "float", "bool"}:
                     return CLEAN
@@ -659,13 +802,20 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             result = CLEAN
             if isinstance(expr.func, ast.Attribute):
                 result = join(result, eval_expr(expr.func.value, env, ctx))
-            result = join(result, _argument_taint(expr, env, ctx))
+            arguments = _argument_taint(expr, env, ctx)
+            if method == "format" and isinstance(expr.func, ast.Attribute):
+                arguments = _format_text(expr.func.value, arguments, "{", ctx)
+            result = _call_facts(join(result, arguments), canonical, method)
             return _record_hop(result, expr, dotted, "call propagation")
 
         result = CLEAN
         if isinstance(expr.func, ast.Attribute):
             result = eval_expr(expr.func.value, env, ctx)
-        result = join(result, _argument_taint(expr, env, ctx))
+        arguments = _argument_taint(expr, env, ctx)
+        method = expr.func.attr if isinstance(expr.func, ast.Attribute) else None
+        if method == "format" and isinstance(expr.func, ast.Attribute):
+            arguments = _format_text(expr.func.value, arguments, "{", ctx)
+        result = _call_facts(join(result, arguments), "", method)
         return _record_hop(result, expr, _expr_label(expr), "propagation")
     if isinstance(expr, ast.Lambda):
         return CLEAN
@@ -717,16 +867,12 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
                 env[key] = join(env[key], value)
         return _record_hop(result, expr, "comprehension", "comprehension")
     if isinstance(expr, ast.Dict):
-        return _join_expressions(
-            (item for pair in zip(expr.keys, expr.values) for item in pair if item),
-            env,
-            ctx,
-            expr,
-        )
+        members = (item for pair in zip(expr.keys, expr.values) for item in pair if item)
+        return neutralize(_join_expressions(members, env, ctx, expr), NOT_TEXT)
     if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
-        return _join_expressions(expr.elts, env, ctx, expr)
+        return neutralize(_join_expressions(expr.elts, env, ctx, expr), NOT_TEXT)
     if isinstance(expr, ast.JoinedStr):
-        return _join_expressions(expr.values, env, ctx, expr)
+        return _build_text(expr.values, env, ctx, expr)
     if isinstance(expr, ast.FormattedValue):
         expressions = [expr.value]
         if expr.format_spec is not None:
@@ -736,6 +882,14 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
         return _join_expressions((expr.test, expr.body, expr.orelse), env, ctx, expr)
     if isinstance(expr, ast.BoolOp):
         return _join_expressions(expr.values, env, ctx, expr)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        return _build_text(_text_parts(expr), env, ctx, expr)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Mod):
+        inserted = _format_text(expr.left, eval_expr(expr.right, env, ctx), "%", ctx)
+        result = join(eval_expr(expr.left, env, ctx), inserted)
+        return _record_hop(result, expr, _expr_label(expr), "propagation")
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div) and "pathlib" in ctx.imports:
+        return neutralize(_join_expressions((expr.left, expr.right), env, ctx, expr), PATH_OBJECT)
     if isinstance(expr, ast.BinOp):
         return _join_expressions((expr.left, expr.right), env, ctx, expr)
     if isinstance(expr, ast.UnaryOp):
@@ -758,6 +912,27 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
         return eval_expr(expr.body, env, ctx)
 
     return CLEAN
+
+
+def _call_facts(result: Taint, canonical: str, method: Optional[str]) -> Taint:
+    """Record what a library call says about the value it returns."""
+    if canonical in _PATH_CONSTRUCTORS:
+        return neutralize(result, {PATH_OBJECT, OPAQUE})
+    if canonical in _PATH_RESOLVERS or (method == "resolve" and _has_fact(result, PATH_OBJECT)):
+        return neutralize(result, {RESOLVED, OPAQUE})
+    if canonical == "str" or method in {"join", "format"}:
+        return without_facts(result, {NOT_TEXT, PATH_OBJECT})
+    if canonical in _TEXT_FUNCTIONS or (method in _TEXT_METHODS and not _is_module(canonical)):
+        return result
+    return neutralize(result, OPAQUE)
+
+
+def _has_fact(taint: Taint, fact: str) -> bool:
+    return any(fact in item.neutralized for item in taint)
+
+
+def _is_module(canonical: str) -> bool:
+    return canonical.partition(".")[0] in {"json", "os", "re", "requests", "httpx"}
 
 
 def _set_field(
@@ -934,6 +1109,8 @@ def transfer_node(node, env: Env, ctx: TransferContext) -> Env:
             _eval_target_value(statement.target, env, ctx),
             eval_expr(statement.value, env, ctx),
         )
+        if isinstance(statement.op, ast.Add):
+            value = without_facts(value, {NOT_TEXT})
         _bind_target(
             statement.target,
             value,
@@ -1050,6 +1227,17 @@ def _statement_expressions(node: ast.AST) -> Iterable[ast.expr]:
             yield node.cause
 
 
+def _runs_calls(node: ast.AST) -> bool:
+    """Return whether a node contains a call or a named expression."""
+    known = getattr(node, "_canop_runs_calls", None)
+    if known is None:
+        known = isinstance(node, (ast.Call, ast.NamedExpr))
+        for child in ast.iter_child_nodes(node):
+            known = _runs_calls(child) or known
+        setattr(node, "_canop_runs_calls", known)
+    return known
+
+
 def walk_calls(
     node: Optional[ast.AST], env: Env, ctx: TransferContext
 ) -> Iterable[Tuple[ast.Call, Env]]:
@@ -1061,6 +1249,8 @@ def walk_calls(
         node,
         (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler),
     ):
+        return
+    if not _runs_calls(node):
         return
     # Loop and case bodies have their own CFG nodes.
     if isinstance(node, (ast.For, ast.AsyncFor)):
@@ -1120,10 +1310,14 @@ def match_call_sink(call: ast.Call, ctx: TransferContext) -> Optional[Tuple[Sink
     chained = not name
     if chained:
         name = _chained_name(call.func)
+    if not name and isinstance(call.func, ast.Attribute):
+        name = f"().{call.func.attr}"
     if not name:
         return None
     spec = ctx.specs.match_sink(name, ctx)
-    if spec is None or (chained and spec.kind != "sql"):
+    if spec is None or (chained and spec.kind != "sql" and spec.arg != "receiver"):
+        return None
+    if name.startswith("().") and spec.arg != "receiver":
         return None
     return (spec, name) if _condition_matches(spec, call, ctx) else None
 
@@ -1131,6 +1325,12 @@ def match_call_sink(call: ast.Call, ctx: TransferContext) -> Optional[Tuple[Sink
 def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> bool:
     if spec.condition == "sql_evidence":
         return _has_sql_evidence(spec, call)
+    if spec.condition == "html_response":
+        return all(
+            not isinstance(keyword.value, ast.Constant) or "html" in str(keyword.value.value)
+            for keyword in call.keywords
+            if keyword.arg in {"content_type", "media_type", "mimetype"}
+        )
     if spec.condition == "shell_or_string":
         shell = any(
             keyword.arg == "shell"
@@ -1158,9 +1358,43 @@ def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> 
 def _selected_arguments(spec: SinkSpec, call: ast.Call) -> Sequence[ast.expr]:
     if spec.arg == "any":
         return _call_arguments(call)
+    if spec.arg == "receiver":
+        return (call.func.value,) if isinstance(call.func, ast.Attribute) else ()
     if isinstance(spec.arg, int) and spec.arg < len(call.args):
         return (call.args[spec.arg],)
-    return ()
+    return tuple(item.value for item in call.keywords if item.arg and item.arg == spec.keyword)
+
+
+def sink_items(spec: SinkSpec, call: ast.Call, env: Env, ctx: TransferContext) -> List[Item]:
+    """Return the unsafe taint that reaches a sink call."""
+    taint = CLEAN
+    for argument in _selected_arguments(spec, call):
+        taint = join(taint, eval_expr(argument, dict(env), ctx))
+    hits = is_hit(taint, spec.kind)
+    if spec.arg == "receiver":
+        return [item for item in hits if PATH_OBJECT in item.neutralized]
+    if spec.condition == "html_response":
+        return [item for item in hits if not item.neutralized & {OPAQUE, NOT_TEXT}]
+    return hits
+
+
+def _html_return(node: ast.AST, ctx: TransferContext) -> Optional[ast.Call]:
+    """Describe a view's return statement as a call, so it can be matched as a sink."""
+    if not ctx.html_view or not isinstance(node, ast.Return) or node.value is None:
+        return None
+    value = node.value
+    if isinstance(value, ast.Tuple) and value.elts:
+        texts = {
+            item.value.lower()
+            for part in value.elts[1:]
+            for item in ast.walk(part)
+            if isinstance(item, ast.Constant) and isinstance(item.value, str)
+        }
+        if "content-type" in texts and not any("html" in text for text in texts):
+            return None
+        value = value.elts[0]
+    call = ast.Call(func=ast.Name("return", ast.Load()), args=[value], keywords=[])
+    return ast.copy_location(call, node)
 
 
 def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
@@ -1169,19 +1403,17 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
     for block_id in sorted(cfg.blocks):
         env = dict(entry_envs.get(block_id, {}))
         for node in cfg.blocks[block_id].nodes:
-            for call, call_env in walk_calls(node.ast, dict(env), ctx):
+            calls = list(walk_calls(node.ast, dict(env), ctx))
+            returned = _html_return(node.ast, ctx)
+            if returned is not None:
+                calls.append((returned, env))
+            for call, call_env in calls:
                 matched = match_call_sink(call, ctx)
                 if matched is not None:
                     spec, sink_name = matched
-                    taint = CLEAN
-                    for argument in _selected_arguments(spec, call):
-                        taint = join(taint, eval_expr(argument, dict(call_env), ctx))
-                    hits = tuple(
-                        item
-                        for item in is_hit(taint, spec.kind)
-                        if not item.label.startswith("PARAM:")
-                    )
-                    for item in hits:
+                    for item in sink_items(spec, call, call_env, ctx):
+                        if item.label.startswith("PARAM:"):
+                            continue
                         line = getattr(call, "lineno", 0)
                         col = getattr(call, "col_offset", 0)
                         trace = item.trace + (Hop(line, sink_name, "sink", col + 1),)

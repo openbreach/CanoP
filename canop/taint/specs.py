@@ -2,8 +2,9 @@
 
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
-from typing import AbstractSet, FrozenSet, Optional, Protocol, Tuple, Union
+from typing import AbstractSet, Dict, FrozenSet, List, Optional, Protocol, Tuple, Union
 
 
 class SpecContext(Protocol):
@@ -43,6 +44,7 @@ class SinkSpec:
     requires_import: Tuple[str, ...] = ()
     condition: Optional[str] = None
     confidence: str = "HIGH"
+    keyword: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -273,6 +275,7 @@ class TaintSpecs:
                         "requires_import",
                         "condition",
                         "confidence",
+                        "keyword",
                     }
                 ),
                 sink_path,
@@ -285,10 +288,12 @@ class TaintSpecs:
             cwe = _required_string(entry, "cwe", sink_path, index)
             arg = entry.get("arg")
             if not (
-                (isinstance(arg, int) and not isinstance(arg, bool) and arg >= 0) or arg == "any"
+                (isinstance(arg, int) and not isinstance(arg, bool) and arg >= 0)
+                or arg in {"any", "receiver"}
             ):
                 raise TaintSpecError(
-                    f"{sink_path}: 'arg' must be a non-negative integer or 'any' in entry {index}"
+                    f"{sink_path}: 'arg' must be a non-negative integer, 'any', or 'receiver' "
+                    f"in entry {index}"
                 )
             if kind not in _SINK_KINDS:
                 raise TaintSpecError(
@@ -331,6 +336,11 @@ class TaintSpecs:
                     requires_import=requires_import,
                     condition=condition,
                     confidence=confidence,
+                    keyword=(
+                        _required_string(entry, "keyword", sink_path, index)
+                        if "keyword" in entry
+                        else None
+                    ),
                 )
             )
 
@@ -384,11 +394,27 @@ class TaintSpecs:
             raise TaintSpecError("duplicate taint specification id(s): " + ", ".join(duplicates))
         return cls(tuple(sources), tuple(sinks), tuple(sanitizers))
 
+    @cached_property
+    def _sources_by_name(self) -> Dict[Tuple[str, str], List[SourceSpec]]:
+        result: Dict[Tuple[str, str], List[SourceSpec]] = {}
+        for spec in self.sources:
+            result.setdefault((spec.name, spec.kind), []).append(spec)
+        return result
+
+    @cached_property
+    def _sinks_by_method(self) -> Dict[str, List[SinkSpec]]:
+        result: Dict[str, List[SinkSpec]] = {}
+        for spec in self.sinks:
+            result.setdefault(spec.name.rpartition(".")[2], []).append(spec)
+        return result
+
+    @cached_property
+    def _sanitizers_by_name(self) -> Dict[str, SanitizerSpec]:
+        return {spec.name: spec for spec in reversed(self.sanitizers)}
+
     def match_source(self, dotted: str, kind: str, ctx: SpecContext) -> Optional[SourceSpec]:
         canonical = _resolve(dotted, ctx)
-        for spec in self.sources:
-            if spec.name != canonical or spec.kind != kind:
-                continue
+        for spec in self._sources_by_name.get((canonical, kind), ()):
             if _is_shadowed(dotted, ctx) and dotted.partition(".")[0] != spec.requires_param:
                 continue
             if spec.requires_param and spec.requires_param not in ctx.params:
@@ -402,7 +428,7 @@ class TaintSpecs:
         canonical = _resolve(dotted, ctx)
         if _is_shadowed(dotted, ctx):
             return None
-        for spec in self.sinks:
+        for spec in self._sinks_by_method.get(canonical.rpartition(".")[2], ()):
             if "*" in spec.name:
                 matches = canonical.endswith(spec.name[1:])
             else:
@@ -412,7 +438,7 @@ class TaintSpecs:
         return None
 
     def match_sanitizer(self, dotted: str) -> Optional[SanitizerSpec]:
-        return next((spec for spec in self.sanitizers if spec.name == dotted), None)
+        return self._sanitizers_by_name.get(dotted)
 
     def is_clean_call(self, dotted: str, method: Optional[str] = None) -> bool:
         return dotted in _CLEAN_BUILTINS or (method is not None and method in _CLEAN_METHODS)

@@ -88,7 +88,9 @@ def build_trace(
     sink_name = str(sink_call_info.get("name", ""))
     sink_line = _as_int(sink_call_info.get("line"))
     sink_col = _as_int(sink_call_info.get("col"))
-    neutralized = sorted(kind for kind in item.neutralized if kind not in {"*", sink_kind})
+    neutralized = sorted(
+        kind for kind in item.neutralized if kind not in {"*", sink_kind} and ":" not in kind
+    )
 
     source = TraceStep(
         "source",

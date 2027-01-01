@@ -399,6 +399,7 @@ def run_scan(
     on_file: callable = None,
     taint_mode: str = "balanced",
     taint_engine: str = "v2",
+    parallel: bool = False,
 ) -> dict:
     """
     Scan the directory tree at `path` for security vulnerabilities.
@@ -414,6 +415,8 @@ def run_scan(
         changed_only: If True, only scan files changed in git.
         on_file: Optional callback(file_path) called for each file scanned (for progress).
         taint_engine: Python taint engine: legacy, v2, or both.
+        parallel: Analyze large projects in several processes. Only use this from a
+            program's main module, because workers import it again.
     """
     if taint_engine not in {"legacy", "v2", "both"}:
         raise ValueError("taint_engine must be legacy, v2, or both")
@@ -451,7 +454,7 @@ def run_scan(
             if taint_engine in {"v2", "both"}:
                 from canop.taint.engine import TaintEngine
 
-                taint_engine_v2 = TaintEngine(taint_mode)
+                taint_engine_v2 = TaintEngine(taint_mode, parallel=parallel)
                 v2_findings = taint_engine_v2.analyze_files(
                     path_obj,
                     changed_files=changed_files,

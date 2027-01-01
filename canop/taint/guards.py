@@ -2,10 +2,10 @@
 
 import ast
 import re
-from typing import Iterable, Optional, Tuple
+from typing import AbstractSet, Iterable, Optional, Tuple
 
 from .cfg import Edge
-from .lattice import Env, Hop, extend_trace, neutralize
+from .lattice import NO_PARENT, RELATIVE, RESOLVED, Env, Hop, extend_trace, neutralize
 from .transfer import (
     TransferContext,
     _access_path,
@@ -15,6 +15,11 @@ from .transfer import (
 )
 
 _SAFE_FULLMATCH = re.compile(r"^\^?\[[A-Za-z0-9_\\\- ]+\][+*]?\$?$")
+_URL_KINDS = frozenset({"redirect", "ssrf"})
+_URL_PARSERS = frozenset({"urllib.parse.urlparse", "urllib.parse.urlsplit"})
+_URL_CHECKS = frozenset(
+    {"django.utils.http.url_has_allowed_host_and_scheme", "django.utils.http.is_safe_url"}
+)
 _VALIDATED_KINDS = frozenset({"sql", "cmd", "path", "xss"})
 
 
@@ -142,6 +147,115 @@ def _is_regex_fullmatch(call: ast.Call, ctx: TransferContext) -> Optional[ast.ex
     return call.args[1]
 
 
+def _add_facts(node: ast.AST, facts: AbstractSet[str], env: Env) -> bool:
+    variable = _access_path(node)
+    if variable is None:
+        return False
+    env[variable] = neutralize(env.get(variable, frozenset()), facts)
+    return True
+
+
+def _resolved_name(node: ast.AST, ctx: TransferContext) -> str:
+    name = _call_name(node)
+    return "" if name is None else ctx.resolve(name)
+
+
+def _parsed_url(node: ast.AST, ctx: TransferContext) -> Optional[ast.expr]:
+    """Return the URL whose host ``node`` holds, as in ``urlparse(url).netloc``."""
+    if not isinstance(node, ast.Attribute) or node.attr not in {"hostname", "netloc"}:
+        return None
+    parsed = node.value
+    if isinstance(parsed, ast.Name) and ctx.scope is not None:
+        name = parsed.id
+        bindings = [
+            item
+            for item in ast.walk(ctx.scope)
+            if isinstance(item, ast.Name) and item.id == name and isinstance(item.ctx, ast.Store)
+        ]
+        values = [
+            item.value
+            for item in ast.walk(ctx.scope)
+            if isinstance(item, ast.Assign)
+            and any(target is binding for target in item.targets for binding in bindings)
+        ]
+        if len(bindings) != 1 or len(values) != 1:
+            return None
+        parsed = values[0]
+    if (
+        not isinstance(parsed, ast.Call)
+        or not parsed.args
+        or _resolved_name(parsed.func, ctx) not in _URL_PARSERS
+    ):
+        return None
+    url = parsed.args[0]
+    if not isinstance(url, ast.Name) or ctx.scope is None:
+        return url
+    # A URL changed after it was parsed has not been checked.
+    changed = any(
+        isinstance(item, ast.Name)
+        and item.id == url.id
+        and isinstance(item.ctx, ast.Store)
+        and item.lineno > parsed.lineno
+        for item in ast.walk(ctx.scope)
+    )
+    return None if changed else url
+
+
+def _is_allowlist(node: ast.AST, ctx: TransferContext) -> bool:
+    name = _call_name(node)
+    return _has_constant_collection(node, ctx) or (
+        name is not None and "." in name and name.rpartition(".")[2].isupper()
+    )
+
+
+def _check_compare(
+    node: ast.Compare, holds: bool, env: Env, ctx: TransferContext
+) -> Optional[bool]:
+    """Apply path and URL checks, or return None for other comparisons."""
+    operator, left, right = node.ops[0], node.left, node.comparators[0]
+    if isinstance(operator, (ast.In, ast.NotIn)):
+        contained = holds == isinstance(operator, ast.In)
+        if isinstance(left, ast.Constant) and left.value in {"..", "../", "/"}:
+            if contained:
+                return _access_path(right) is not None
+            facts = {NO_PARENT, RELATIVE} if left.value == "/" else {NO_PARENT}
+            return _add_facts(right, facts, env)
+        url = _parsed_url(left, ctx)
+        if url is not None and _is_allowlist(right, ctx):
+            return _add_facts(url, _URL_KINDS, env) if contained else True
+    if isinstance(operator, (ast.Eq, ast.NotEq)):
+        equal = holds == isinstance(operator, ast.Eq)
+        url = _parsed_url(left, ctx)
+        if url is not None and isinstance(right, ast.Constant) and right.value:
+            return _add_facts(url, _URL_KINDS, env) if equal else True
+    return None
+
+
+def _check_call(node: ast.Call, holds: bool, env: Env, ctx: TransferContext) -> Optional[bool]:
+    """Apply path and URL checks, or return None for other calls."""
+    name = _resolved_name(node.func, ctx)
+    if name in _URL_CHECKS and node.args:
+        return _add_facts(node.args[0], {"redirect"}, env) if holds else True
+    if name == "os.path.isabs" and node.args:
+        return True if holds else _add_facts(node.args[0], {RELATIVE}, env)
+    if not isinstance(node.func, ast.Attribute) or not node.args:
+        return None
+    value, method = node.func.value, node.func.attr
+    if isinstance(value, ast.Call) and _resolved_name(value.func, ctx) in {"str", "os.fspath"}:
+        value = value.args[0] if value.args else value
+    if method == "startswith":
+        prefix = node.args[0]
+        if isinstance(prefix, ast.Constant) and prefix.value == "/":
+            return True if holds else _add_facts(value, {RELATIVE}, env)
+    if method in {"startswith", "is_relative_to"}:
+        # Only meaningful once ".." has been resolved away.
+        variable = _access_path(value)
+        taint = env.get(variable or "", frozenset())
+        if taint and all(RESOLVED in item.neutralized for item in taint):
+            return _add_facts(value, {"path"}, env) if holds else True
+    return None
+
+
 def _apply_condition(
     node: ast.expr,
     holds: bool,
@@ -156,9 +270,16 @@ def _apply_condition(
             for value in node.values:
                 _apply_condition(value, True, env, ctx)
             return True
+        if isinstance(node.op, ast.Or) and not holds:
+            for value in node.values:
+                _apply_condition(value, False, env, ctx)
+            return True
         return False
 
     if isinstance(node, ast.Compare) and len(node.ops) == 1:
+        checked = _check_compare(node, holds, env, ctx)
+        if checked is not None:
+            return checked
         operator = node.ops[0]
         if isinstance(operator, (ast.In, ast.NotIn)) and _has_constant_collection(
             node.comparators[0], ctx
@@ -172,6 +293,9 @@ def _apply_condition(
             return True
 
     if isinstance(node, ast.Call):
+        checked = _check_call(node, holds, env, ctx)
+        if checked is not None:
+            return checked
         if (
             isinstance(node.func, ast.Name)
             and node.func.id == "isinstance"

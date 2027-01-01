@@ -183,14 +183,14 @@ class SolverTests(unittest.TestCase):
 
     def test_deadline_budget_is_enforced(self):
         cfg = build_cfg("def f():\n    value = source()\n")
-        with patch("canop.taint.solver.time.monotonic", side_effect=[0.0, 3.0]):
+        with patch("canop.taint.solver.time.process_time", side_effect=[0.0, 3.0]):
             with self.assertRaises(AnalysisBudgetExceeded):
                 Solver(cfg, transfer, deadline_s=2.0).solve()
 
     def test_deadline_is_checked_after_block_transfer(self):
         cfg = build_cfg("def f():\n    value = source()\n")
         with patch(
-            "canop.taint.solver.time.monotonic",
+            "canop.taint.solver.time.process_time",
             side_effect=[0.0, 0.0, 3.0],
         ):
             with self.assertRaises(AnalysisBudgetExceeded):

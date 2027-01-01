@@ -31,6 +31,34 @@ sinks:
   - {id: py.shutil.rmtree, name: shutil.rmtree, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
   - {id: py.shutil.make_archive, name: shutil.make_archive, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
   - {id: py.shutil.unpack_archive, name: shutil.unpack_archive, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.codecs.open, name: codecs.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [codecs]}
+  - {id: py.os.open, name: os.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.remove, name: os.remove, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.unlink, name: os.unlink, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.mkdir, name: os.mkdir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.makedirs, name: os.makedirs, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.rmdir, name: os.rmdir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.removedirs, name: os.removedirs, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.listdir, name: os.listdir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.scandir, name: os.scandir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.rename, name: os.rename, arg: any, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.replace, name: os.replace, arg: any, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.path.exists, name: os.path.exists, arg: 0, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.path.isfile, name: os.path.isfile, arg: 0, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.path.isdir, name: os.path.isdir, arg: 0, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [os]}
+  # Methods of pathlib.Path objects, where the path is the object itself.
+  - {id: py.pathlib.open, name: "*.open", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.read_text, name: "*.read_text", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.read_bytes, name: "*.read_bytes", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.write_text, name: "*.write_text", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.write_bytes, name: "*.write_bytes", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.unlink, name: "*.unlink", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.mkdir, name: "*.mkdir", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.rmdir, name: "*.rmdir", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.iterdir, name: "*.iterdir", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.exists, name: "*.exists", arg: receiver, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.is_file, name: "*.is_file", arg: receiver, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.is_dir, name: "*.is_dir", arg: receiver, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [pathlib]}
   - {id: py.requests.get, name: "*.get", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
   - {id: py.requests.post, name: "*.post", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
   - {id: py.requests.put, name: "*.put", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
@@ -49,6 +77,13 @@ sinks:
   - {id: py.httpx.request, name: "*.request", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
   - {id: py.urlopen, name: urllib.request.urlopen, arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [urllib.request]}
   - {id: flask.render_template_string, name: flask.render_template_string, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask]}
+  # Text sent to the browser as HTML. "return" matches the return value of a Flask view.
+  - {id: flask.html_return, name: return, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask], condition: html_response, confidence: MEDIUM}
+  - {id: flask.make_response, name: flask.make_response, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask], condition: html_response, confidence: MEDIUM}
+  - {id: flask.response, name: flask.Response, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask], condition: html_response, confidence: MEDIUM, keyword: response}
+  - {id: django.http_response, name: django.http.HttpResponse, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [django.http], condition: html_response, confidence: MEDIUM, keyword: content}
+  - {id: fastapi.html_response, name: fastapi.responses.HTMLResponse, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [fastapi.responses], condition: html_response, confidence: MEDIUM, keyword: content}
+  - {id: starlette.html_response, name: starlette.responses.HTMLResponse, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [starlette.responses], condition: html_response, confidence: MEDIUM, keyword: content}
   - {id: markupsafe.markup, name: markupsafe.Markup, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [markupsafe]}
   - {id: django.mark_safe, name: django.utils.safestring.mark_safe, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [django.utils.safestring]}
   - {id: py.pickle, name: pickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}

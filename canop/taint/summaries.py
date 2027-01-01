@@ -5,7 +5,7 @@ import json
 import logging
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from .calls import (
@@ -30,9 +30,9 @@ from .transfer import (
     TransferContext,
     _path_root,
     _read_path,
-    _selected_arguments,
     eval_expr,
     match_call_sink,
+    sink_items,
     transfer_node,
     walk_calls,
 )
@@ -276,6 +276,7 @@ class SummaryIndex:
         )
         self.base_context.calls = self.resolver
         self._prepared: Dict[str, _Prepared] = {}
+        self._contexts: Dict[str, TransferContext] = {}
         self._spent: Dict[str, float] = {}
         self._updates: Dict[str, int] = {}
         self._queue: deque[str] = deque()
@@ -356,12 +357,15 @@ class SummaryIndex:
     # Scope setup
 
     def _function_context(self, function: Function) -> TransferContext:
-        context = TransferContext.from_module(
-            self.module, function.node, base_context=self.base_context
-        )
-        context.calls = self.resolver
-        context.scope_name = function.qualname
-        return context
+        context = self._contexts.get(function.qualname)
+        if context is None or context.scope is not function.node:
+            context = TransferContext.from_module(
+                self.module, function.node, base_context=self.base_context
+            )
+            context.calls = self.resolver
+            context.scope_name = function.qualname
+            self._contexts[function.qualname] = context
+        return replace(context, symbolic_params={})
 
     def _module_context(self, name: str) -> TransferContext:
         context = TransferContext.from_module(self.module, base_context=self.base_context)
@@ -526,7 +530,7 @@ class SummaryIndex:
         if previous is not None and previous.conservative:
             return
         if self._count_update(name):
-            started = time.monotonic()
+            started = time.process_time()
             remaining = _MAX_FUNCTION_SECONDS - self._spent.get(name, 0.0)
             try:
                 if remaining <= 0:
@@ -535,7 +539,7 @@ class SummaryIndex:
             except Exception as exc:
                 logger.warning("summary_skipped %s: %s", name, exc)
                 summary = _conservative_summary(function)
-            self._spent[name] = self._spent.get(name, 0.0) + time.monotonic() - started
+            self._spent[name] = self._spent.get(name, 0.0) + time.process_time() - started
         else:
             summary = _conservative_summary(function)
         if summary == previous:
@@ -850,22 +854,20 @@ def _record_direct_sink_hits(call, env, context, sink_hits) -> None:
     if matched is None:
         return
     spec, sink_name = matched
-    for argument in _selected_arguments(spec, call):
-        taint = eval_expr(argument, dict(env), context)
-        for item in is_hit(taint, spec.kind):
-            parameter_index = _parameter_index(item.label)
-            if parameter_index is None:
-                continue
-            hit = SinkHit(
-                spec.kind,
-                spec.id,
-                context.resolve(sink_name),
-                getattr(call, "lineno", 0),
-                getattr(call, "col_offset", 0),
-                item.neutralized,
-                item.trace,
-            )
-            sink_hits.setdefault(parameter_index, set()).add(hit)
+    for item in sink_items(spec, call, env, context):
+        parameter_index = _parameter_index(item.label)
+        if parameter_index is None:
+            continue
+        hit = SinkHit(
+            spec.kind,
+            spec.id,
+            context.resolve(sink_name),
+            getattr(call, "lineno", 0),
+            getattr(call, "col_offset", 0),
+            item.neutralized,
+            item.trace,
+        )
+        sink_hits.setdefault(parameter_index, set()).add(hit)
 
 
 def _record_summary_sink_hits(call, env, context, resolver, sink_hits) -> None:

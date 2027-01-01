@@ -20,7 +20,7 @@ For example, a sink looks like this:
   - {id: py.system, name: os.system, arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [os]}
 ```
 
-- `arg` is the position of the dangerous argument, or `any`.
+- `arg` is the position of the dangerous argument, `any`, or `receiver` for methods of a path object such as `Path(x).read_text()`. Add `keyword` if the argument can also be passed by name.
 - `kind` is one of `code`, `cmd`, `sql`, `path`, `ssrf`, `xss`, `deser`, or `redirect`.
 
 Add one vulnerable and one safe case under `benchmarks/python/cases/`, then run `python benchmarks/python/run.py --check-v2`.

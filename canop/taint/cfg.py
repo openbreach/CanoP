@@ -95,7 +95,7 @@ class CFGBuilder:
         self,
         func_or_module_body: Union[ast.AST, Sequence[ast.stmt]],
     ) -> CFG:
-        self._deadline = time.monotonic() + _MAX_BUILD_SECONDS
+        self._deadline = time.process_time() + _MAX_BUILD_SECONDS
         func: ast.AST
         if isinstance(func_or_module_body, ast.Module):
             func = func_or_module_body
@@ -496,7 +496,7 @@ class CFGBuilder:
                     self.blocks[edge.dst].pred.append(block_id)
 
     def _check_budget(self) -> None:
-        if time.monotonic() > self._deadline:
+        if time.process_time() > self._deadline:
             raise CFGBuildLimitError(
                 f"CFG construction exceeded the {_MAX_BUILD_SECONDS:g}-second limit"
             )
