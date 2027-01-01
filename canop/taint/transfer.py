@@ -75,6 +75,18 @@ _SQL_ESCAPE_NAME = re.compile(
 )
 _SQL_COMPOSERS = frozenset({"psycopg.sql", "psycopg2.sql"})
 _SAFE_YAML_LOADERS = frozenset({"BaseLoader", "CBaseLoader", "CSafeLoader", "SafeLoader"})
+# Methods that build URLs within the same site when they come from another file.
+_LOCAL_URL_NAME = re.compile(
+    r"^(?:get|build|make)_(?:\w+_)?url$|(?:^|_)url_for$|reverse(?:_lazy)?$"
+)
+# Names such as ``get_next_url`` return a URL that the visitor chose.
+_CHOSEN_URL_NAME = re.compile(
+    r"back|callback|continue|dest|external|next|redirect|refer|return|target", re.IGNORECASE
+)
+# Objects with an ``execute`` method that is not about SQL.
+_OTHER_EXECUTORS = frozenset(
+    {"client", "command", "executor", "gql", "graphql", "http", "job", "runner", "service", "task"}
+)
 _PATH_CONSTRUCTORS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath"})
 _PATH_RESOLVERS = frozenset({"os.path.abspath", "os.path.normpath", "os.path.realpath"})
 # Calls that return their input as text without escaping it.
@@ -833,6 +845,8 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             if method == "format" and isinstance(expr.func, ast.Attribute):
                 arguments = _format_text(expr.func.value, arguments, "{", ctx)
             result = _call_facts(join(result, arguments), canonical, method)
+            if method == "replace" and _removes_quotes(expr):
+                result = neutralize(result, "xpath")
             return _record_hop(result, expr, dotted, "call propagation")
 
         result = CLEAN
@@ -843,6 +857,8 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
         if method == "format" and isinstance(expr.func, ast.Attribute):
             arguments = _format_text(expr.func.value, arguments, "{", ctx)
         result = _call_facts(join(result, arguments), "", method)
+        if method == "replace" and _removes_quotes(expr):
+            result = neutralize(result, "xpath")
         return _record_hop(result, expr, _expr_label(expr), "propagation")
     if isinstance(expr, ast.Lambda):
         return CLEAN
@@ -941,11 +957,19 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
     return CLEAN
 
 
+def _removes_quotes(call: ast.Call) -> bool:
+    return bool(call.args) and isinstance(call.args[0], ast.Constant) and call.args[0].value == "'"
+
+
 def _call_facts(result: Taint, canonical: str, method: Optional[str]) -> Taint:
     """Record what a library call says about the value it returns."""
     name = canonical.rpartition(".")[2] or method or ""
     if _SQL_ESCAPE_NAME.search(name) or canonical.rpartition(".")[0] in _SQL_COMPOSERS:
         result = neutralize(result, "sql")
+    if _LOCAL_URL_NAME.search(name) and not _CHOSEN_URL_NAME.search(name):
+        result = neutralize(result, "redirect")
+    if method == "render":
+        result = neutralize(result, "xss")  # Templates escape the values they insert.
     if canonical in _PATH_CONSTRUCTORS:
         return neutralize(result, {PATH_OBJECT, OPAQUE})
     if canonical in _PATH_RESOLVERS or (method == "resolve" and _has_fact(result, PATH_OBJECT)):
@@ -1349,12 +1373,21 @@ def match_call_sink(call: ast.Call, ctx: TransferContext) -> Optional[Tuple[Sink
         return None
     if name.startswith("().") and spec.arg != "receiver":
         return None
+    if spec.kind == "ssrf" and name.startswith("self.") and name.count(".") == 1:
+        return None  # A view's own ``self.get(request)`` sends nothing.
+    if spec.kind == "sql" and not _has_sql_evidence(spec, call):
+        receiver = _NAME_WORD.findall(name.rpartition(".")[0].rpartition(".")[2])
+        if receiver and receiver[-1].lower() in _OTHER_EXECUTORS:
+            return None
     return (spec, name) if _condition_matches(spec, call, ctx) else None
 
 
 def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> bool:
     if spec.condition == "sql_evidence":
         return _has_sql_evidence(spec, call)
+    if spec.condition == "object_method":
+        # ``re.search`` is a module function, unlike ``connection.search``.
+        return _node_name(call.func).partition(".")[0] not in ctx.aliases
     if spec.condition == "html_response":
         return all(
             not isinstance(keyword.value, ast.Constant) or "html" in str(keyword.value.value)

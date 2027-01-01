@@ -3,7 +3,7 @@
 languages:
   - name: Python
     status: Experimental
-    analysis: Taint analysis within a single file
+    analysis: "Taint analysis within a file, secrets, weak cryptography, insecure settings"
     frameworks: [Flask, Django, FastAPI]
   - name: Other languages
     status: Not supported

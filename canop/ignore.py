@@ -1,7 +1,11 @@
-"""Shared helpers for reading and matching .canopignore patterns."""
+"""Shared helpers for reading and matching .canopignore patterns and ignore comments."""
 
+import re
 from fnmatch import fnmatch
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+_IGNORE_COMMENT = re.compile(r"#\s*canop:\s*ignore(?:\[(?P<rules>[^\]]*)\])?", re.IGNORECASE)
+_TEST_FOLDERS = {"test", "testing", "tests"}
 
 
 def _load_ignore_patterns(scan_root: Path) -> list:
@@ -31,3 +35,22 @@ def _is_ignored(rel_path: str, patterns: list) -> bool:
         ):
             return True
     return False
+
+
+def _has_ignore_comment(line: str, rule_id: str) -> bool:
+    """Match ``# canop: ignore`` and ``# canop: ignore[rule-id, other-id] reason``."""
+    match = _IGNORE_COMMENT.search(line)
+    if match is None:
+        return False
+    rules = match.group("rules")
+    return rules is None or rule_id in {item.strip() for item in rules.split(",")}
+
+
+def _is_test_file(rel_path: str) -> bool:
+    path = PurePosixPath(rel_path.replace("\\", "/"))
+    return (
+        not _TEST_FOLDERS.isdisjoint(path.parts[:-1])
+        or path.name.startswith("test_")
+        or path.stem.endswith("_test")
+        or path.name == "conftest.py"
+    )

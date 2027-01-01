@@ -9,7 +9,8 @@ from multiprocessing import get_context
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
-from ..ignore import _is_ignored, _load_ignore_patterns
+from ..checks import run_checks
+from ..ignore import _has_ignore_comment, _is_ignored, _load_ignore_patterns
 from .cfg import CFGBuilder, Edge
 from .guards import refine_edge
 from .lattice import SQL_VALUE, Item, Origin
@@ -23,6 +24,22 @@ from .transfer import RawFinding, TransferContext, _chained_name, collect_findin
 logger = logging.getLogger("canop.taint.engine")
 _MAX_ANALYSIS_SECONDS = 2.0
 _MAX_JOBS = 4
+_WEB_FRAMEWORKS = {
+    "aiohttp",
+    "bottle",
+    "django",
+    "falcon",
+    "fastapi",
+    "flask",
+    "ninja",
+    "pyramid",
+    "quart",
+    "rest_framework",
+    "sanic",
+    "starlette",
+    "tornado",
+    "werkzeug",
+}
 # Starting worker processes costs more than it saves below this much source code.
 _PARALLEL_BYTES = 400_000
 _IGNORED_DIRS = {
@@ -65,6 +82,9 @@ _CATEGORY_BY_KIND = {
     "xss": "xss",
     "deser": "deserialization",
     "redirect": "open-redirect",
+    "ldap": "ldap-injection",
+    "template": "template-injection",
+    "xpath": "xpath-injection",
 }
 _FIX_HINT_BY_KIND = {
     "code": "Avoid dynamic code execution; use structured parsing or dispatch.",
@@ -75,6 +95,9 @@ _FIX_HINT_BY_KIND = {
     "xss": "Use context-aware output encoding or safe template APIs.",
     "deser": "Use a safe serialization format for untrusted data.",
     "redirect": "Allowlist redirect destinations.",
+    "ldap": "Escape values with escape_filter_chars before building the filter.",
+    "template": "Keep templates fixed and pass values as template variables.",
+    "xpath": "Pass values as XPath variables instead of building the query.",
 }
 
 
@@ -115,6 +138,15 @@ def _may_be_text(annotation: Optional[ast.expr]) -> bool:
     )
 
 
+def _is_suppressed(finding: dict, lines: List[str]) -> bool:
+    places = {finding["line"], (finding["sink"] or finding)["line"]}
+    return any(
+        _has_ignore_comment(lines[line - 1], finding["rule_id"])
+        for line in places
+        if 0 < line <= len(lines)
+    )
+
+
 class _MessageCollector(logging.Handler):
     """Keep a worker's warnings so the main process can log them."""
 
@@ -130,9 +162,9 @@ _worker: Optional["TaintEngine"] = None
 _worker_messages = _MessageCollector()
 
 
-def _start_worker(taint_mode: str) -> None:
+def _start_worker(taint_mode: str, checks: bool) -> None:
     global _worker
-    _worker = TaintEngine(taint_mode)
+    _worker = TaintEngine(taint_mode, checks=checks)
     package = logging.getLogger("canop.taint")
     package.addHandler(_worker_messages)
     package.propagate = False
@@ -147,14 +179,21 @@ def _run_worker(task: Tuple[Path, str]) -> Tuple[List[dict], int, List[str]]:
 
 
 class TaintEngine:
-    def __init__(self, taint_mode: str = "balanced", parallel: bool = False) -> None:
-        """Create an engine. Only use ``parallel`` from a program's main module."""
+    def __init__(
+        self, taint_mode: str = "balanced", parallel: bool = False, checks: bool = False
+    ) -> None:
+        """Create an engine.
+
+        ``checks`` also looks for secrets, weak cryptography, and insecure settings.
+        Only use ``parallel`` from a program's main module.
+        """
         if taint_mode not in {"fast", "balanced", "deep"}:
             raise ValueError(
                 f"unsupported taint mode {taint_mode!r}; expected fast, balanced, or deep"
             )
         self.taint_mode = taint_mode
         self.parallel = parallel
+        self.checks = checks
         self.framework_handler_count = 0
         self.specs = (
             None
@@ -166,7 +205,7 @@ class TaintEngine:
         )
 
     def analyze_files(self, root: Path, changed_files: Optional[Set[str]] = None) -> List[dict]:
-        if self.taint_mode == "fast":
+        if self.taint_mode == "fast" and not self.checks:
             return []
 
         self.framework_handler_count = 0
@@ -216,7 +255,7 @@ class TaintEngine:
             jobs,
             mp_context=get_context("spawn"),
             initializer=_start_worker,
-            initargs=(self.taint_mode,),
+            initargs=(self.taint_mode, self.checks),
         ) as pool:
             for found, handlers, messages in pool.map(_run_worker, tasks):
                 findings.extend(found)
@@ -236,6 +275,17 @@ class TaintEngine:
             return []
 
         lines = source.splitlines()
+        findings = self._taint_findings(tree, rel_path, lines) if self.specs else []
+        if self.checks:
+            reported = {(finding["cwe"], finding["line"]) for finding in findings}
+            findings.extend(
+                finding
+                for finding in run_checks(source, tree, rel_path, findings)
+                if (finding["cwe"], finding["line"]) not in reported
+            )
+        return [finding for finding in findings if not _is_suppressed(finding, lines)]
+
+    def _taint_findings(self, tree: ast.Module, rel_path: str, lines: List[str]) -> List[dict]:
         assert self.specs is not None
         summaries = build_function_summaries(
             tree,
@@ -400,6 +450,11 @@ class TaintEngine:
             for hit in finding.hits
         ):
             confidence = {"HIGH": "MEDIUM", "MEDIUM": "LOW", "LOW": "LOW"}[confidence]
+        if all(
+            any(hop.note == "framework source" for hop in hit.trace) for hit in finding.hits
+        ) and not any(name.partition(".")[0] in _WEB_FRAMEWORKS for name in context.imports):
+            # A parameter named "request" means little without a web framework.
+            confidence = "LOW"
         trace = build_trace(
             item,
             {

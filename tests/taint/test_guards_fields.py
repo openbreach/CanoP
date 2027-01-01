@@ -299,7 +299,7 @@ class GuardTests(unittest.TestCase):
     def test_unknown_guards_preserve_findings_and_lower_confidence(self):
         for guard, tested_path in (
             ("value.startswith('/safe/')", True),
-            ("value is None", False),
+            ("len(value) > 3", False),
             ("re.match('.*', value)", False),
             ("re.search('.*', value)", False),
         ):

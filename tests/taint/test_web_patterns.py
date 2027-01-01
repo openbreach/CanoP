@@ -65,6 +65,7 @@ VULNERABLE = {
         "CWE-601",
         'if urlparse(value).netloc in ALLOWED:\n    return "no"\nreturn redirect(value)',
     ),
+    "visitor_chosen_url": ("CWE-601", "return redirect(get_next_url(value))"),
     "ssrf_host": ("CWE-918", 'requests.get(f"https://{value}/status")'),
 }
 
@@ -78,6 +79,9 @@ SAFE = {
     "plain_text": 'return Response(value, mimetype="text/plain")',
     "plain_text_header": 'return value, 200, {"Content-Type": "text/plain"}',
     "session": 'session["v"] = value\nreturn str(session.get("v"))',
+    "own_get_method": "self.get(value)",
+    "imported_url_builder": "return redirect(eventreverse(value))",
+    "imported_url_getter": "return redirect(get_order_url(value))",
     "url_for": 'return redirect(url_for("view", name=value))',
     "url_for_query": 'return redirect(url_for("view", name="a") + \'?next=\' + value)',
     "local_prefix": 'return redirect("/users/" + value)',

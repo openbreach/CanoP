@@ -15,6 +15,7 @@ from .transfer import (
 )
 
 _SAFE_FULLMATCH = re.compile(r"^\^?\[[A-Za-z0-9_\\\- ]+\][+*]?\$?$")
+_URL_PARTS = frozenset({"hostname", "netloc", "scheme"})
 _URL_KINDS = frozenset({"redirect", "ssrf"})
 _URL_PARSERS = frozenset({"urllib.parse.urlparse", "urllib.parse.urlsplit"})
 _URL_CHECKS = frozenset(
@@ -215,6 +216,8 @@ def _check_compare(
     operator, left, right = node.ops[0], node.left, node.comparators[0]
     if isinstance(operator, (ast.In, ast.NotIn)):
         contained = holds == isinstance(operator, ast.In)
+        if isinstance(left, ast.Constant) and left.value == "'":
+            return True if contained else _add_facts(right, {"xpath"}, env)
         if isinstance(left, ast.Constant) and left.value in {"..", "../", "/"}:
             if contained:
                 return _access_path(right) is not None
@@ -254,6 +257,22 @@ def _check_call(node: ast.Call, holds: bool, env: Env, ctx: TransferContext) -> 
         if taint and all(RESOLVED in item.neutralized for item in taint):
             return _add_facts(value, {"path"}, env) if holds else True
     return None
+
+
+def _only_checks_presence(node: ast.expr) -> bool:
+    """Match ``if value`` and ``value is None``, which say nothing about the content."""
+    if isinstance(node, ast.Compare) and len(node.ops) == 1:
+        other = node.comparators[0]
+        if isinstance(node.left, ast.Attribute) and node.left.attr in _URL_PARTS:
+            return False
+        return (
+            isinstance(other, ast.Constant)
+            and other.value in (None, "")
+            and _access_path(node.left) is not None
+        )
+    if isinstance(node, ast.Attribute) and node.attr in _URL_PARTS:
+        return False
+    return isinstance(node, (ast.Name, ast.Attribute, ast.Subscript))
 
 
 def _apply_condition(
@@ -332,7 +351,8 @@ def _apply_condition(
                 env[variable] = neutralize(env.get(variable, frozenset()), _VALIDATED_KINDS)
             return True
 
-    _mark_unknown(node, env, _guard_kind(node))
+    if not _only_checks_presence(node):
+        _mark_unknown(node, env, _guard_kind(node))
     return False
 
 

@@ -7,6 +7,10 @@ sanitizers:
   - {id: markupsafe.escape, name: markupsafe.escape, neutralizes: [xss]}
   - {id: bleach.clean, name: bleach.clean, neutralizes: [xss]}
   - {id: django.html.escape, name: django.utils.html.escape, neutralizes: [xss]}
+  - {id: django.conditional_escape, name: django.utils.html.conditional_escape, neutralizes: [xss]}
+  - {id: django.format_html, name: django.utils.html.format_html, neutralizes: [xss]}
+  - {id: django.format_html_join, name: django.utils.html.format_html_join, neutralizes: [xss]}
+  - {id: django.render_to_string, name: django.template.loader.render_to_string, neutralizes: [xss]}
   - {id: shlex.quote, name: shlex.quote, neutralizes: [cmd]}
   - {id: os.path.basename, name: os.path.basename, neutralizes: [path]}
   - {id: werkzeug.secure_filename, name: werkzeug.utils.secure_filename, neutralizes: [path]}
@@ -15,3 +19,5 @@ sanitizers:
   - {id: flask.url_for, name: flask.url_for, neutralizes: [redirect]}
   - {id: django.reverse, name: django.urls.reverse, neutralizes: [redirect]}
   - {id: django.reverse_lazy, name: django.urls.reverse_lazy, neutralizes: [redirect]}
+  - {id: ldap3.escape, name: ldap3.utils.conv.escape_filter_chars, neutralizes: [ldap]}
+  - {id: ldap.escape, name: ldap.filter.escape_filter_chars, neutralizes: [ldap]}

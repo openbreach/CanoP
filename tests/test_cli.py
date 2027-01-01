@@ -229,7 +229,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.exit_code, 0, result.output)
             report = json.loads(output.read_text(encoding="utf-8"))
 
-        self.assertIn("no checks were run", unstyle(result.output))
+        self.assertIn("injection flaws were not checked", unstyle(result.output).replace("\n", " "))
         self.assertNotIn("SUCCESS", unstyle(result.output))
         self.assertNotIn("Engine", unstyle(result.output))
         self.assertNotIn("Python taint", unstyle(result.output))

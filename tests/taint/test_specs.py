@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from canop.taint.python_models import ImportMap
-from canop.taint.specs import TaintSpecError, TaintSpecs
+from canop.taint.specs import _SINK_KINDS, TaintSpecError, TaintSpecs
 
 RULES_DIR = Path(__file__).parents[2] / "canop" / "rules"
 
@@ -63,9 +63,7 @@ class TaintSpecsTests(unittest.TestCase):
         self.assertTrue(all(spec.id and spec.name for spec in all_specs))
         self.assertTrue(
             all(
-                spec.kind in {"code", "cmd", "sql", "path", "ssrf", "xss", "deser", "redirect"}
-                and spec.severity
-                and spec.cwe.startswith("CWE-")
+                spec.kind in _SINK_KINDS and spec.severity and spec.cwe.startswith("CWE-")
                 for spec in self.specs.sinks
             )
         )
