@@ -176,12 +176,10 @@ class TaintSpecsTests(unittest.TestCase):
         )
         self.assertEqual(found.id, "py.subprocess.run")
         self.assertIsNone(self.specs.match_sink("sp.run", missing_import))
-        self.assertIsNone(
-            self.specs.match_sink(
-                "cursor.execute",
-                Context(imports={"requests"}),
-            )
-        )
+        inferred = self.specs.match_sink("cursor.execute", Context(imports={"requests"}))
+        self.assertEqual(inferred.id, "py.sql.execute.inferred")
+        self.assertEqual(inferred.condition, "sql_evidence")
+        self.assertEqual(inferred.confidence, "MEDIUM")
         self.assertIsNotNone(
             self.specs.match_sink(
                 "cursor.execute",

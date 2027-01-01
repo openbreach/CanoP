@@ -1,10 +1,10 @@
 """
 CanoP Static Analysis Scanner
 ------------------------------
-Pattern-based security scanner targeting vulnerabilities commonly introduced
+Taint-based security scanner targeting vulnerabilities commonly introduced
 by AI code-generation tools (Copilot, ChatGPT, etc.).
 
-Supports: Python, JavaScript/TypeScript, Java, Go, C#, Ruby, PHP
+Supports: Python
 Output: structured findings list compatible with SARIF conversion.
 """
 
@@ -61,8 +61,9 @@ class ScanSummary:
 
 
 # ───────────────────────────── rule engine ──────────────────────────────
-# All rules are defined in Semgrep YAML format in canop/rules/*.yml
-# This loader reads them and converts to an internal format for execution.
+# Optional line-based regex rules live in canop/rules/*.yml under a top-level
+# `rules` list. Taint sources, sinks, and sanitizers are loaded separately by
+# canop.taint.specs.
 
 _LANG_TO_EXT = {
     "python": {".py"},
@@ -85,7 +86,7 @@ _SEV_MAP = {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}
 
 def _load_rules_from_yaml() -> list:
     """
-    Load all Semgrep YAML rules from the bundled rules directory.
+    Load all regex rules from the bundled rules directory.
     Converts each rule with a `pattern-regex` field into an executable
     internal rule dict compatible with the scanning loop.
     """
@@ -109,7 +110,12 @@ def _load_rules_from_yaml() -> list:
             for rule in data["rules"]:
                 pattern = rule.get("pattern-regex")
                 if not pattern:
-                    continue  # AST-only patterns need Semgrep CLI
+                    logger.warning(
+                        "Rule %s in %s has no pattern-regex and was skipped",
+                        rule.get("id", "unknown"),
+                        yml_file.name,
+                    )
+                    continue
 
                 # Map languages → file extensions
                 langs = set()
@@ -122,11 +128,11 @@ def _load_rules_from_yaml() -> list:
                         break
 
                 meta = rule.get("metadata", {})
-                semgrep_sev = rule.get("severity", "WARNING")
-                severity = meta.get("canop_severity", _SEV_MAP.get(semgrep_sev, "MEDIUM"))
+                rule_severity = rule.get("severity", "WARNING")
+                severity = meta.get("canop_severity", _SEV_MAP.get(rule_severity, "MEDIUM"))
                 category = meta.get("category", "security")
 
-                # Build a clean rule ID from the Semgrep check_id
+                # Build a clean rule ID from the dotted YAML id
                 raw_id = rule.get("id", "unknown")
                 parts = raw_id.split(".")
                 short = parts[-1] if len(parts) > 1 else raw_id
@@ -165,28 +171,7 @@ def _load_rules_from_yaml() -> list:
 _RULES = _load_rules_from_yaml()
 
 # ── File extensions to scan ────────────────────────────────────────────
-SCANNABLE_EXTENSIONS = {
-    ".py",
-    ".js",
-    ".ts",
-    ".jsx",
-    ".tsx",
-    ".java",
-    ".go",
-    ".rb",
-    ".cs",
-    ".php",
-    ".html",
-    ".env",
-    ".yml",
-    ".yaml",
-    ".json",
-    ".toml",
-    ".cfg",
-    ".ini",
-    ".sh",
-    ".bash",
-}
+SCANNABLE_EXTENSIONS = {".py"}
 
 SKIP_DIRS = {
     "node_modules",
@@ -401,20 +386,27 @@ def _count_language_breakdown(findings_list: list) -> Dict[str, int]:
     return breakdown
 
 
+_ENGINE_LABELS = {
+    "legacy": "taint",
+    "v2": "taint-v2",
+    "both": "taint+taint-v2",
+}
+
+
 def run_scan(
     path: str,
     changed_only: bool = False,
     on_file: callable = None,
     taint_mode: str = "balanced",
-    taint_engine: str = "legacy",
+    taint_engine: str = "v2",
 ) -> dict:
     """
     Scan the directory tree at `path` for security vulnerabilities.
     Returns a dict with `scan_id`, `summary`, `findings`, and `security_score`.
 
     Engine strategy:
-      1. Try Semgrep (AST-level) for Python files if available.
-      2. Always run regex engine as fallback / for non-Python languages.
+      1. Run Python taint analysis unless taint_mode is "fast".
+      2. Run any bundled regex rules.
       3. Merge and deduplicate results.
 
     Args:
@@ -434,46 +426,8 @@ def run_scan(
     lines_scanned = 0
     files_skipped_ignore = 0
     framework_handler_count = 0
-    engine_used = "semgrep"  # default; upgraded to semgrep+ast if Semgrep CLI runs
+    engine_used = "none" if taint_mode == "fast" else _ENGINE_LABELS[taint_engine]
 
-    # ── Phase 1: Semgrep scan (Python-focused, AST-level) ──────────────
-    semgrep_finding_keys = set()  # track (path, line) pairs from Semgrep to avoid dupes
-    try:
-        from canop.semgrep_engine import is_semgrep_available, run_semgrep_scan
-
-        if is_semgrep_available():
-            logger.info("Semgrep detected — running AST-level scan")
-            sg_result = run_semgrep_scan(str(path_obj))
-
-            if sg_result["findings"]:
-                engine_used = "semgrep+ast"  # full AST + pattern engine
-                for sg_finding in sg_result["findings"]:
-                    f = Finding(
-                        rule_id=sg_finding["rule_id"],
-                        path=sg_finding["path"],
-                        line=sg_finding["line"],
-                        col=sg_finding.get("col", 1),
-                        severity=sg_finding["severity"],
-                        confidence=sg_finding.get("confidence", "HIGH"),
-                        category=sg_finding.get("category", "security"),
-                        message=sg_finding["message"],
-                        snippet=sg_finding.get("snippet", ""),
-                        cwe=sg_finding.get("cwe"),
-                        fix_hint=sg_finding.get("fix_hint"),
-                        prescription=sg_finding.get("prescription"),
-                    )
-                    findings.append(f)
-                    semgrep_finding_keys.add((f.path, f.line))
-            elif not sg_result["errors"]:
-                engine_used = "semgrep+ast"  # ran successfully, just no findings
-        else:
-            logger.info("Semgrep CLI not installed — using built-in pattern engine")
-    except ImportError:
-        logger.debug("semgrep_engine module not available")
-    except (OSError, RuntimeError, ValueError) as exc:
-        logger.warning("Semgrep AST scan failed, falling back to pattern engine: %s", exc)
-
-    # ── Phase 2: Pattern scan (all languages, built-in engine) ───────────
     # Load .canopignore patterns
     ignore_patterns = _load_ignore_patterns(path_obj)
 
@@ -482,7 +436,7 @@ def run_scan(
     if changed_only:
         changed_files = _get_changed_files(path_obj)
 
-    # ── Phase 2: Python taint analysis (balanced/deep) ───────────────────
+    # ── Phase 1: Python taint analysis (balanced/deep) ───────────────────
     if taint_mode in {"balanced", "deep"}:
         legacy_findings = []
         try:
@@ -539,17 +493,10 @@ def run_scan(
                         taint_mode=taint_mode,
                     )
                 )
-            if taint_findings:
-                suffix = {
-                    "legacy": "taint",
-                    "v2": "taint-v2",
-                    "both": "taint+taint-v2",
-                }[taint_engine]
-                engine_used = f"semgrep+{suffix}" if engine_used == "semgrep+ast" else suffix
         except (OSError, RuntimeError, ValueError, SyntaxError) as exc:
             logger.warning("Python taint analysis failed: %s", exc)
 
-    # ── Phase 3: Pattern scan (all languages, built-in engine) ───────────
+    # ── Phase 2: Regex rules ─────────────────────────────────────────────
     compiled_rules = []
     for rule in _RULES:
         try:
@@ -623,11 +570,6 @@ def run_scan(
                         if rule.get("skip_in_strings", True) and _match_is_in_string(
                             line, m.start(), ext
                         ):
-                            continue
-
-                        # Skip if Semgrep already found something at this location
-                        norm_path = rel_path.replace("\\", "/")
-                        if (norm_path, idx) in semgrep_finding_keys:
                             continue
 
                         findings.append(

@@ -37,8 +37,8 @@ def cli(ctx):
       deep      Run the extended Python taint analysis
 
     Taint engines:
-      legacy    Use the established Python taint analyzer (default)
-      v2        Use the beta CFG-based analyzer
+      v2        Use the CFG-based analyzer (default)
+      legacy    Use the older Python taint analyzer
       both      Run both analyzers and prefer v2 traces for duplicates
     """
     if ctx.invoked_subcommand is None:
@@ -98,12 +98,12 @@ def cli(ctx):
 @click.option(
     "--taint-engine",
     type=click.Choice(["legacy", "v2", "both"], case_sensitive=False),
-    default="legacy",
+    default="v2",
     envvar="CANOP_TAINT_ENGINE",
     show_default=True,
     show_choices=True,
     metavar="ENGINE",
-    help="Python taint engine: legacy, v2 (beta), or both",
+    help="Python taint engine: v2, legacy, or both",
 )
 @click.option(
     "--verbose", is_flag=True, default=False, help="Show framework and analysis diagnostics"
@@ -122,12 +122,9 @@ def scan(
     taint_engine,
     verbose,
 ):
-    """Scan a directory for security vulnerabilities"""
+    """Scan a directory of Python code for security vulnerabilities"""
 
     try:
-        if taint_engine in {"v2", "both"} and taint_mode != "fast":
-            console.print("[yellow]taint engine v2 (beta)[/yellow]")
-
         if changed:
             console.print(
                 f"\n[bold cyan]> Scanning changed files in [white]{os.path.abspath(path)}[/white]...[/bold cyan]\n"
@@ -195,9 +192,10 @@ def scan(
         summary_text.append(f"Lines scanned : {results['lines_scanned']:,}\n")
         rule_count = results.get("rules_loaded", 0)
         category_count = results.get("category_count", 0)
-        summary_text.append(
-            f"Rules loaded  : {rule_count} patterns across {category_count} categories\n"
-        )
+        if rule_count:
+            summary_text.append(
+                f"Rules loaded  : {rule_count} patterns across {category_count} categories\n"
+            )
         summary_text.append(f"Duration      : {results['duration_ms']}ms\n")
         summary_text.append(f"Findings      : {len(findings)}\n")
         if verbose and taint_engine in {"v2", "both"}:
@@ -311,9 +309,16 @@ def scan(
                             f"  [{sev_color}]{sev}[/{sev_color}] [cyan]{attack_label}[/cyan] [dim]({f['rule_id']})[/dim]: {f['fix_hint']}"
                         )
                         shown_rules.add(f["rule_id"])
+        elif results["files_scanned"] == 0:
+            console.print("[yellow][WARNING] No Python files were scanned.[/yellow]")
+        elif results["engine"] == "none" and not rule_count:
+            console.print(
+                "[yellow][WARNING] Taint analysis is off (--taint-mode fast), "
+                "so no checks were run.[/yellow]"
+            )
         else:
             console.print(
-                "[bold green][SUCCESS] No vulnerabilities found. Your code is secure.[/bold green]"
+                "[bold green][SUCCESS] No vulnerabilities found by the enabled checks.[/bold green]"
             )
 
         # ── Export options ──────────────────────────────────────────

@@ -11,6 +11,9 @@ sinks:
   - {id: py.subprocess.popen, name: "*.Popen", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
   - {id: py.sql.execute, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg2, pymysql, MySQLdb, sqlalchemy, django.db]}
   - {id: py.sql.executemany, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg2, pymysql, MySQLdb, sqlalchemy, django.db]}
+  # Used when the file imports no known database library, e.g. a cursor passed in from another module.
+  - {id: py.sql.execute.inferred, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
+  - {id: py.sql.executemany.inferred, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
   - {id: py.open, name: open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22}
   - {id: py.builtins.open, name: builtins.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [builtins]}
   - {id: py.io.open, name: io.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [io]}

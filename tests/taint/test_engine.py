@@ -139,11 +139,10 @@ class TaintEngineTests(unittest.TestCase):
                 "import os\nvalue = input()\nos.system(value)\n",
                 encoding="utf-8",
             )
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = CliRunner().invoke(
-                    cli,
-                    ["scan", str(root), "--taint-engine", "v2"],
-                )
+            result = CliRunner().invoke(
+                cli,
+                ["scan", str(root), "--taint-engine", "v2"],
+            )
 
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn("Trace #1: source -> sink", result.output)
@@ -163,18 +162,17 @@ class TaintEngineTests(unittest.TestCase):
             root = Path(directory)
             (root / "app.py").write_text(source, encoding="utf-8")
             sarif_path = root / "trace.sarif"
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = CliRunner().invoke(
-                    cli,
-                    [
-                        "scan",
-                        str(root),
-                        "--taint-engine",
-                        "v2",
-                        "--sarif",
-                        str(sarif_path),
-                    ],
-                )
+            result = CliRunner().invoke(
+                cli,
+                [
+                    "scan",
+                    str(root),
+                    "--taint-engine",
+                    "v2",
+                    "--sarif",
+                    str(sarif_path),
+                ],
+            )
             sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
 
         self.assertEqual(result.exit_code, 0, result.output)
@@ -311,31 +309,27 @@ class TaintEngineTests(unittest.TestCase):
             (root / "z.py").write_text("import os\nos.system(input())\n", encoding="utf-8")
             (root / "a.py").write_text("eval(input())\nexec(input())\n", encoding="utf-8")
             outputs = []
-            with patch(
-                "canop.semgrep_engine.is_semgrep_available",
-                return_value=False,
-            ):
-                for _ in range(3):
-                    result = CliRunner().invoke(
-                        cli,
-                        [
-                            "scan",
-                            str(root),
-                            "--taint-engine",
-                            "v2",
-                            "--json-out",
-                            str(report_path),
-                        ],
-                    )
-                    self.assertEqual(result.exit_code, 0, result.output)
-                    report = json.loads(report_path.read_text(encoding="utf-8"))
-                    outputs.append(
-                        [
-                            (finding["path"], finding["line"], finding["col"], finding["rule_id"])
-                            for finding in report["findings"]
-                            if finding["engine"] == "taint-v2"
-                        ]
-                    )
+            for _ in range(3):
+                result = CliRunner().invoke(
+                    cli,
+                    [
+                        "scan",
+                        str(root),
+                        "--taint-engine",
+                        "v2",
+                        "--json-out",
+                        str(report_path),
+                    ],
+                )
+                self.assertEqual(result.exit_code, 0, result.output)
+                report = json.loads(report_path.read_text(encoding="utf-8"))
+                outputs.append(
+                    [
+                        (finding["path"], finding["line"], finding["col"], finding["rule_id"])
+                        for finding in report["findings"]
+                        if finding["engine"] == "taint-v2"
+                    ]
+                )
 
         self.assertEqual(outputs[0], outputs[1])
         self.assertEqual(outputs[1], outputs[2])
@@ -378,25 +372,23 @@ class TaintEngineTests(unittest.TestCase):
             json_path = root / "report.json"
             sarif_path = root / "report.sarif"
 
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = CliRunner().invoke(
-                    cli,
-                    [
-                        "scan",
-                        str(fixtures),
-                        "--taint-engine",
-                        "v2",
-                        "--json-out",
-                        str(json_path),
-                        "--sarif",
-                        str(sarif_path),
-                    ],
-                )
+            result = CliRunner().invoke(
+                cli,
+                [
+                    "scan",
+                    str(fixtures),
+                    "--taint-engine",
+                    "v2",
+                    "--json-out",
+                    str(json_path),
+                    "--sarif",
+                    str(sarif_path),
+                ],
+            )
             self.assertEqual(result.exit_code, 0, result.output)
             report = json.loads(json_path.read_text(encoding="utf-8"))
             sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(unstyle(result.output).count("taint engine v2 (beta)"), 1)
         self.assertIn("findings", report)
         self.assertIn("severity_counts", report)
         v2_findings = [item for item in report["findings"] if item["engine"] == "taint-v2"]
@@ -471,11 +463,10 @@ class TaintEngineTests(unittest.TestCase):
                 "import sqlite3\ndef run(cursor):\n    cursor.execute(input())\n",
                 encoding="utf-8",
             )
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = CliRunner().invoke(
-                    cli,
-                    ["scan", str(root), "--taint-engine", "v2", "--fail-on", "HIGH"],
-                )
+            result = CliRunner().invoke(
+                cli,
+                ["scan", str(root), "--taint-engine", "v2", "--fail-on", "HIGH"],
+            )
 
         self.assertEqual(result.exit_code, 1, result.output)
         self.assertIn(
