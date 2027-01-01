@@ -125,6 +125,10 @@ python tools/language_matrix.py
 Taint sources, sinks, and sanitizers live in `canop/rules/taint-*.yml`; see [`CONTRIBUTING.md`](CONTRIBUTING.md) to add or update them.
 The boundary check keeps `canop/taint` independent of Rich and CanoP CLI, scanner, and UI modules, and makes sure the package only imports its declared dependencies. The language table is generated from `LANGUAGES.yml`.
 
+## Free and Pro
+
+Analysis within a single file is free and open source. Analysis across files is planned for a paid version. See [TIERS.md](TIERS.md).
+
 ## Support
 
 For bugs and feature requests, open a GitHub issue or email canop.security@gmail.com.
