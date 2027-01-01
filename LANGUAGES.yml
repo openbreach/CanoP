@@ -1,0 +1,11 @@
+# Source of truth for the language table in README.md.
+# After editing, run: python tools/language_matrix.py --write
+languages:
+  - name: Python
+    status: Experimental
+    analysis: Taint analysis within a single file
+    frameworks: [Flask, Django, FastAPI]
+  - name: Other languages
+    status: Not supported
+    analysis: None
+    frameworks: []

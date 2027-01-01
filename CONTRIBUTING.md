@@ -36,6 +36,8 @@ If you'd like to contribute to the core CLI engine (`canop/`):
 3. The core scanning logic is located in `canop/scanner.py` and `canop/taint/`.
 4. Ensure the tool does not crash and remains an offline-first dependency.
 5. Run `python -m unittest discover -s tests -v` before opening a pull request.
+6. If you change `LANGUAGES.yml`, run `python tools/language_matrix.py --write` to update the README.
+7. If detection behavior changes, update `KNOWN_LIMITATIONS.md`.
 
 To inspect line and branch coverage, install the development dependencies with
 `python -m pip install -r requirements-dev.txt`, then run:
@@ -45,7 +47,21 @@ python -m coverage run -m unittest discover -s tests -v
 python -m coverage report --fail-under=80
 ```
 
+## Sign Your Commits
+
+CanoP uses the [Developer Certificate of Origin](https://developercertificate.org/) (DCO). Signing off confirms that you wrote the change or have the right to submit it under the MIT License. There is no separate agreement to sign.
+
+Add the sign-off with `-s`:
+
+```sh
+git commit -s -m "your message"
+```
+
+If you forgot it on your last commit, run `git commit --amend -s --no-edit`.
+
 ## Submitting Pull Requests
+
+- Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 - Keep PRs focused on a single feature or rule group.
 - If adding a rule, include a small example in the PR description of the vulnerable code you are trying to catch.

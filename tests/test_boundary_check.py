@@ -2,7 +2,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.check_boundaries import find_import_violations
+from tools.check_boundaries import (
+    declared_modules,
+    find_import_violations,
+    find_undeclared_imports,
+    main,
+)
 
 
 class BoundaryCheckTests(unittest.TestCase):
@@ -42,6 +47,22 @@ class BoundaryCheckTests(unittest.TestCase):
             violations = find_import_violations(taint_root)
 
         self.assertEqual(violations, [])
+
+    def test_finds_undeclared_imports(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            package_root = Path(temp_dir)
+            (package_root / "cli.py").write_text(
+                "import os\nimport yaml\nfrom canop import config\nfrom . import scanner\n"
+                "import missing.module\n",
+                encoding="utf-8",
+            )
+
+            violations = find_undeclared_imports(package_root, declared_modules("PyYAML>=6.0.1\n"))
+
+        self.assertEqual(violations, [(Path("cli.py"), 5, "missing.module")])
+
+    def test_repository_passes(self):
+        self.assertEqual(main(), 0)
 
 
 if __name__ == "__main__":

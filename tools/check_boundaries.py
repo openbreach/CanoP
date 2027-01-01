@@ -1,7 +1,8 @@
-"""Check architectural import boundaries for the taint-analysis core."""
+"""Check import boundaries for the taint-analysis core and the canop package."""
 
 import ast
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -14,6 +15,8 @@ FORBIDDEN_IMPORTS = (
     "canop.taint.ui",
 )
 TAINT_PACKAGE = "canop.taint"
+# Requirement names that differ from the module they provide.
+MODULE_NAMES = {"pyyaml": "yaml"}
 
 
 def is_forbidden_import(module: str) -> bool:
@@ -49,6 +52,36 @@ def find_import_violations(taint_root: Path) -> list[tuple[Path, int, str]]:
     return violations
 
 
+def declared_modules(requirements: str) -> set[str]:
+    modules = set()
+    for line in requirements.splitlines():
+        match = re.match(r"[A-Za-z0-9._-]+", line.strip())
+        if match:
+            name = match.group().lower()
+            modules.add(MODULE_NAMES.get(name, name.replace("-", "_")))
+    return modules
+
+
+def find_undeclared_imports(package_root: Path, declared: set[str]) -> list[tuple[Path, int, str]]:
+    allowed = set(sys.stdlib_module_names) | declared | {"canop"}
+    violations = []
+    for source_path in sorted(package_root.rglob("*.py")):
+        tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                modules = [node.module or ""]
+            else:
+                continue
+            violations.extend(
+                (source_path.relative_to(package_root), node.lineno, module)
+                for module in modules
+                if module.split(".")[0] not in allowed
+            )
+    return violations
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[1]
     taint_root = repo_root / "canop" / "taint"
@@ -63,9 +96,20 @@ def main() -> int:
                 f"{taint_root / source_path}:{line_number}: "
                 f"forbidden import '{imported_module}' in taint core"
             )
+
+    package_root = repo_root / "canop"
+    declared = declared_modules((repo_root / "requirements.txt").read_text(encoding="utf-8"))
+    undeclared = find_undeclared_imports(package_root, declared)
+    for source_path, line_number, imported_module in undeclared:
+        print(
+            f"{package_root / source_path}:{line_number}: "
+            f"import '{imported_module}' is not in requirements.txt"
+        )
+
+    if violations or undeclared:
         return 1
 
-    print("Taint import boundaries passed.")
+    print("Import boundaries passed.")
     return 0
 
 
