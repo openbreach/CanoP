@@ -14,12 +14,12 @@ from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
 from .transfer import (
     TransferContext,
-    _condition_matches,
     _node_name,
     _selected_arguments,
     _walk_calls,
     eval_expr,
     map_summary_arguments,
+    match_call_sink,
     transfer_node,
 )
 
@@ -632,12 +632,10 @@ def _summarize_function(
 
 
 def _record_direct_sink_hits(call, env, context, sink_hits) -> None:
-    dotted = _node_name(call.func)
-    if not dotted:
+    matched = match_call_sink(call, context)
+    if matched is None:
         return
-    spec = context.specs.match_sink(dotted, context)
-    if spec is None or not _condition_matches(spec, call, context):
-        return
+    spec, sink_name = matched
     for argument in _selected_arguments(spec, call):
         taint = eval_expr(argument, env, context)
         for item in is_hit(taint, spec.kind):
@@ -647,7 +645,7 @@ def _record_direct_sink_hits(call, env, context, sink_hits) -> None:
             hit = SinkHit(
                 spec.kind,
                 spec.id,
-                context.resolve(dotted),
+                context.resolve(sink_name),
                 getattr(call, "lineno", 0),
                 getattr(call, "col_offset", 0),
                 item.neutralized,

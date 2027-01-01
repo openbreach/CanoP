@@ -2,13 +2,12 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from canop.scanner import export_sarif, run_scan
 
 
 class ScannerTests(unittest.TestCase):
-    def scan_files(self, files, ignore=None):
+    def scan_files(self, files, ignore=None, **options):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name, content in files.items():
@@ -17,17 +16,16 @@ class ScannerTests(unittest.TestCase):
                 file_path.write_text(content, encoding="utf-8")
             if ignore:
                 (root / ".canopignore").write_text(ignore, encoding="utf-8")
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                return run_scan(str(root))
+            return run_scan(str(root), **options)
 
-    def test_detects_sensitive_value_printed_to_stdout(self):
-        result = self.scan_files({"app.py": "password = input()\nprint(password)\n"})
+    def test_finding_lowers_security_score(self):
+        result = self.scan_files({"app.py": "import os\nos.system(input())\n"})
 
         self.assertEqual(len(result["findings"]), 1)
-        self.assertEqual(result["findings"][0]["severity"], "MEDIUM")
-        self.assertEqual(result["findings"][0]["category"], "information-exposure")
-        self.assertEqual(result["security_score"], 96)
-        self.assertEqual(result["security_grade"], "A")
+        self.assertEqual(result["findings"][0]["severity"], "CRITICAL")
+        self.assertEqual(result["findings"][0]["category"], "command-injection")
+        self.assertEqual(result["security_score"], 49)
+        self.assertEqual(result["security_grade"], "F")
 
     def test_safe_code_has_no_findings(self):
         result = self.scan_files({"app.py": "print('hello')\n"})
@@ -36,37 +34,13 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result["security_score"], 100)
         self.assertEqual(result["security_grade"], "A+")
 
-    def test_detects_secrets_in_frontend_comments(self):
-        result = self.scan_files(
-            {
-                "app.tsx": (
-                    "// AWS access key: AKIA1234567890ABCDEF\n"
-                    "// GitHub token: ghp_123456789012345678901234567890123456\n"
-                    "/* private key: -----BEGIN PRIVATE KEY----- */\n"
-                )
-            }
-        )
+    def test_only_python_files_are_scanned(self):
+        result = self.scan_files({"app.js": "eval(userInput)\n", "app.py": "x = 1\n"})
 
-        rule_ids = {finding["rule_id"] for finding in result["findings"]}
-        self.assertIn("CANOP-AWS-ACCESS-KEY", rule_ids)
-        self.assertIn("CANOP-GITHUB-TOKEN", rule_ids)
-        self.assertIn("CANOP-PRIVATE-KEY-PEM", rule_ids)
-
-    def test_still_ignores_non_secret_patterns_in_comments(self):
-        result = self.scan_files({"app.js": "// eval(userInput)\n"})
-
+        self.assertEqual(result["files_scanned"], 1)
         self.assertEqual(result["findings"], [])
 
     def test_canopignore_excludes_files(self):
-        result = self.scan_files(
-            {"ignored.py": "password = input()\nprint(password)\n"},
-            ignore="ignored.py\n",
-        )
-
-        self.assertEqual(result["findings"], [])
-        self.assertEqual(result["files_skipped_ignore"], 1)
-
-    def test_canopignore_excludes_legacy_taint_findings(self):
         result = self.scan_files(
             {"ignored.py": "import os\nos.system(input())\n"},
             ignore="ignored.py\n",
@@ -76,7 +50,7 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result["files_skipped_ignore"], 1)
 
     def test_sarif_contains_release_metadata_and_findings(self):
-        result = self.scan_files({"app.py": "password = input()\nprint(password)\n"})
+        result = self.scan_files({"app.py": "import os\nos.system(input())\n"})
 
         sarif = export_sarif(result)
         driver = sarif["runs"][0]["tool"]["driver"]
@@ -86,9 +60,10 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(len(sarif["runs"][0]["results"]), 1)
         json.dumps(sarif)
 
-    def test_python_taint_tracks_input_to_os_system(self):
+    def test_legacy_taint_tracks_input_to_os_system(self):
         result = self.scan_files(
-            {"app.py": ("import os\ncommand = input()\nos.system('ls ' + command)\n")}
+            {"app.py": ("import os\ncommand = input()\nos.system('ls ' + command)\n")},
+            taint_engine="legacy",
         )
 
         taint = [f for f in result["findings"] if f["engine"] == "taint"]
@@ -97,7 +72,7 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(taint[0]["source"]["kind"], "python.stdin")
         self.assertEqual(taint[0]["sink"]["kind"], "os.system")
 
-    def test_python_taint_tracks_http_request_to_sql(self):
+    def test_legacy_taint_tracks_http_request_to_sql(self):
         result = self.scan_files(
             {
                 "app.py": (
@@ -105,7 +80,8 @@ class ScannerTests(unittest.TestCase):
                     "username = request.args.get('username')\n"
                     "cursor.execute('SELECT * FROM users WHERE name = ' + username)\n"
                 )
-            }
+            },
+            taint_engine="legacy",
         )
 
         taint = [f for f in result["findings"] if f["engine"] == "taint"]
@@ -113,10 +89,65 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(taint[0]["category"], "sql-injection")
         self.assertEqual(taint[0]["sink"]["kind"], "cursor.execute")
 
+    def test_v2_taint_tracks_http_request_to_sql(self):
+        result = self.scan_files(
+            {
+                "app.py": (
+                    "import sqlite3\n"
+                    "from flask import request\n"
+                    "username = request.args.get('username')\n"
+                    "cursor.execute('SELECT * FROM users WHERE name = ' + username)\n"
+                )
+            }
+        )
+
+        self.assertEqual(len(result["findings"]), 1)
+        self.assertEqual(result["findings"][0]["engine"], "taint-v2")
+        self.assertEqual(result["findings"][0]["category"], "sql-injection")
+        self.assertEqual(result["findings"][0]["source"]["kind"], "HTTP_REQUEST")
+
+    def test_v2_reports_sql_without_a_database_import(self):
+        header = "from flask import request\nfrom myapp.db import get_cursor, db, job\n"
+        name = "request.args['name']"
+        query = f"'SELECT * FROM users WHERE name = ' + {name}"
+        vulnerable = (
+            f"get_cursor().execute({query})\n",
+            f"db.session.execute({query})\n",
+            f"self._dbConn.execute({name})\n",
+            f"job.execute({query})\n",
+            f"def view(cursor):\n    cursor.executemany({query}, [])\n",
+            f"async def view():\n    (await db.acquire()).execute({query})\n",
+            f"def run(q):\n    get_cursor().execute(q)\nrun({query})\n",
+        )
+        safe = (
+            f"job.execute({name})\n",
+            f"job.execute('update ' + {name})\n",
+            f"get_cursor().execute('SELECT 1 FROM t WHERE n = ?', ({name},))\n",
+            f"db.session.execute(db.select(db.User).filter_by(name={name}))\n",
+            f"db.session.execute(db.select(db.User).where(db.User.name.like({name})))\n",
+            f"db.session.execute(db.insert(db.User).values(name={name}))\n",
+        )
+        for body in vulnerable:
+            with self.subTest(body=body):
+                findings = self.scan_files({"app.py": header + body})["findings"]
+                self.assertEqual([item["category"] for item in findings], ["sql-injection"])
+                self.assertEqual(findings[0]["confidence"], "MEDIUM")
+        for body in safe:
+            with self.subTest(body=body):
+                findings = self.scan_files({"app.py": header + body})["findings"]
+                self.assertEqual(findings, [])
+
+    def test_v2_reports_chained_sql_call_with_database_import(self):
+        source = "import sqlite3\nsqlite3.connect('x').cursor().execute(input())\n"
+        findings = self.scan_files({"app.py": source})["findings"]
+
+        self.assertEqual([item["category"] for item in findings], ["sql-injection"])
+        self.assertEqual(findings[0]["confidence"], "HIGH")
+
     def test_python_taint_does_not_report_constant_shell_command(self):
         result = self.scan_files({"app.py": "import os\nos.system('uptime')\n"})
 
-        taint = [f for f in result["findings"] if f["engine"] == "taint"]
+        taint = [f for f in result["findings"] if f["engine"] == "taint-v2"]
         self.assertEqual(taint, [])
 
     def test_fast_taint_mode_disables_taint_analysis(self):
@@ -126,10 +157,9 @@ class ScannerTests(unittest.TestCase):
                 "import os\ncommand = input()\nos.system(command)\n",
                 encoding="utf-8",
             )
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = run_scan(str(root), taint_mode="fast")
+            result = run_scan(str(root), taint_mode="fast")
 
-        taint = [f for f in result["findings"] if f["engine"] == "taint"]
+        taint = [f for f in result["findings"] if f["engine"] == "taint-v2"]
         self.assertEqual(taint, [])
 
 

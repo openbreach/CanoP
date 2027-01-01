@@ -13,7 +13,7 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
-CanoP is a local security scanner for AI-generated code. It reports findings with remediation guidance, exports JSON and SARIF, and supports CI gates by severity or security score.
+CanoP is a local security scanner for AI-generated Python code. It uses its own taint analysis engine to follow untrusted input to dangerous calls. It reports findings with remediation guidance, exports JSON and SARIF, and supports CI gates by severity or security score.
 
 <p align="center">
   <img src="docs/assets/cli-scan.gif" alt="CanoP scanning a project" width="850">
@@ -51,23 +51,19 @@ canop scan . --changed
 
 Use `canop --help` or `canop scan --help` for all options.
 
-## Python Taint Analysis (Preview)
+## Python Taint Analysis
 
-The established `legacy` engine remains the default. The opt-in v2 engine is selected with:
+CanoP analyzes Python only. Its v2 taint engine runs by default and reports SQL, command, and code injection, path traversal, SSRF, XSS, unsafe deserialization, and open redirects.
 
-```bash
-canop scan . --taint-engine v2
-```
+It tracks explicit flows within a function, with in-file function summaries for helper calls. It does not track implicit flows or data across files. It reports only modeled sources and sinks, and does not check for hardcoded secrets, weak cryptography, or insecure configuration, so **no findings does not mean the code is secure**.
 
-Use `--taint-engine both` to run both engines and prefer v2 traces for duplicate findings. You can also select an engine with `CANOP_TAINT_ENGINE` (`$env:CANOP_TAINT_ENGINE = "v2"` in PowerShell).
+Taint mode is controlled by `--taint-mode`: `balanced` is the default, `deep` includes lower-confidence sources, and `fast` disables taint analysis, which currently means no checks run.
 
-Taint mode is controlled by `--taint-mode`: `fast` disables taint analysis, `balanced` is the default, and `deep` includes lower-confidence sources. The engine selection affects Python taint analysis; the regular pattern scanner still runs.
+The older engine is still available with `--taint-engine legacy`, or `--taint-engine both` to run both and prefer v2 traces for duplicate findings. You can also select an engine with `CANOP_TAINT_ENGINE` (`$env:CANOP_TAINT_ENGINE = "legacy"` in PowerShell).
 
-V2 analyzes Python only and tracks explicit flows within a function, with in-file function summaries for helper calls. It does not track implicit flows or data across files. It reports only modeled sources and sinks, so **no findings does not mean the code is secure**.
+Findings include bounded source-to-sink traces in terminal output and JSON. SARIF exports include `codeFlows` locations for GitHub code scanning.
 
-V2 findings include bounded source-to-sink traces in terminal output and JSON. SARIF exports include `codeFlows` locations for GitHub code scanning.
-
-V2 remains opt-in until its release benchmarks pass. The current smoke suite and its limitations are documented in [benchmarks/python/README.md](benchmarks/python/README.md). A small smoke-suite score is not evidence that release gates or performance goals have been met.
+The current smoke suite and its limitations are documented in [benchmarks/python/README.md](benchmarks/python/README.md). It is a small hand-written suite; real-world detection quality has not been measured yet.
 
 ## CI and Reports
 
@@ -100,7 +96,7 @@ ignore:
 max_findings: 0
 ```
 
-`.canopignore` uses `.gitignore`-style patterns to exclude files and directories. If installed, Semgrep adds optional AST-based analysis; it is not installed with CanoP.
+`.canopignore` uses `.gitignore`-style patterns to exclude files and directories.
 
 ## Development
 
@@ -112,7 +108,7 @@ python -m unittest discover -s tests -v
 python tools/check_boundaries.py
 ```
 
-Rules use Semgrep YAML format and live in `canop/rules/*.yml`; see [`CONTRIBUTING.md`](CONTRIBUTING.md) to add or update rules.
+Taint sources, sinks, and sanitizers live in `canop/rules/taint-*.yml`; see [`CONTRIBUTING.md`](CONTRIBUTING.md) to add or update them.
 The boundary check keeps `canop/taint` independent of Rich and CanoP CLI, scanner, and UI modules.
 
 ## Support

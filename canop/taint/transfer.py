@@ -1,6 +1,7 @@
 """Python AST taint transfer and post-fixpoint sink collection."""
 
 import ast
+import re
 from dataclasses import dataclass
 from typing import (
     AbstractSet,
@@ -32,6 +33,17 @@ from .python_models import ImportMap, is_clean_context_call
 from .specs import SinkSpec, TaintSpecs
 
 _NOT_CONSTANT = object()
+_DATABASE_RECEIVER_WORDS = frozenset(
+    {"cur", "cursor", "cnx", "conn", "connection", "database", "db", "session"}
+)
+_NAME_WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
+_SQL_STATEMENT = re.compile(
+    r"^\s*(?:select\b.*\bfrom|insert\s+into|update\b.*\bset|delete\s+from|replace\s+into"
+    r"|(?:create|alter|drop|truncate)\s+(?:table|database|index|view|schema|user|role))\b",
+    re.IGNORECASE | re.DOTALL,
+)
+# SQLAlchemy methods that send their arguments as bound parameters.
+_SQL_BINDING_METHODS = frozenset({"filter_by", "ilike", "in_", "like", "not_in", "notin_"})
 
 
 class SinkSummary(Protocol):
@@ -166,6 +178,22 @@ def _node_name(node: ast.AST) -> str:
         return name
     if isinstance(node, ast.Subscript):
         return _node_name(node.value)
+    return ""
+
+
+def _chained_name(node: ast.AST) -> str:
+    """Name a receiver chain containing calls, e.g. ``get_cursor().execute``."""
+    name = _node_name(node)
+    if name:
+        return name
+    if isinstance(node, ast.Call):
+        base = _chained_name(node.func)
+        return f"{base}()" if base else ""
+    if isinstance(node, ast.Attribute):
+        base = _chained_name(node.value)
+        return f"{base}.{node.attr}" if base else ""
+    if isinstance(node, (ast.Await, ast.Subscript)):
+        return _chained_name(node.value)
     return ""
 
 
@@ -459,6 +487,21 @@ def map_summary_arguments(
     return mapped
 
 
+def _argument_taint(call: ast.Call, env: Env, ctx: TransferContext) -> Taint:
+    method = call.func.attr if isinstance(call.func, ast.Attribute) else None
+    positional = keywords = CLEAN
+    for argument in call.args:
+        positional = join(positional, eval_expr(argument, env, ctx))
+    for keyword in call.keywords:
+        keywords = join(keywords, eval_expr(keyword.value, env, ctx))
+    if method in _SQL_BINDING_METHODS:
+        positional = neutralize(positional, "sql")
+        keywords = neutralize(keywords, "sql")
+    elif method == "values":
+        keywords = neutralize(keywords, "sql")
+    return join(positional, keywords)
+
+
 def _match_sanitizer(dotted: str, ctx: TransferContext):
     root = dotted.partition(".")[0]
     if root in ctx.params:
@@ -565,15 +608,14 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             result = CLEAN
             if isinstance(expr.func, ast.Attribute):
                 result = join(result, eval_expr(expr.func.value, env, ctx))
-            for argument in _call_arguments(expr):
-                result = join(result, eval_expr(argument, env, ctx))
+            result = join(result, _argument_taint(expr, env, ctx))
             return _record_hop(result, expr, dotted, "call propagation")
 
-        expressions = []
+        result = CLEAN
         if isinstance(expr.func, ast.Attribute):
-            expressions.append(expr.func.value)
-        expressions.extend(_call_arguments(expr))
-        return _join_expressions(expressions, env, ctx, expr)
+            result = eval_expr(expr.func.value, env, ctx)
+        result = join(result, _argument_taint(expr, env, ctx))
+        return _record_hop(result, expr, _expr_label(expr), "propagation")
     if isinstance(expr, ast.Lambda):
         return CLEAN
     if isinstance(expr, ast.NamedExpr):
@@ -908,7 +950,37 @@ def _walk_calls(node: ast.AST, env: Env, ctx: TransferContext) -> Iterable[ast.C
         yield from _walk_calls(child, env, ctx)
 
 
+def _has_sql_evidence(spec: SinkSpec, call: ast.Call) -> bool:
+    """Check for a database-like receiver name or literal SQL text."""
+    receiver = _chained_name(call.func).rpartition(".")[0].rpartition(".")[2]
+    if any(word.lower() in _DATABASE_RECEIVER_WORDS for word in _NAME_WORD.findall(receiver)):
+        return True
+    return any(
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _SQL_STATEMENT.match(node.value) is not None
+        for argument in _selected_arguments(spec, call)
+        for node in ast.walk(argument)
+    )
+
+
+def match_call_sink(call: ast.Call, ctx: TransferContext) -> Optional[Tuple[SinkSpec, str]]:
+    """Return the sink a call reaches and the name used to match it."""
+    name = _node_name(call.func)
+    chained = not name
+    if chained:
+        name = _chained_name(call.func)
+    if not name:
+        return None
+    spec = ctx.specs.match_sink(name, ctx)
+    if spec is None or (chained and spec.kind != "sql"):
+        return None
+    return (spec, name) if _condition_matches(spec, call, ctx) else None
+
+
 def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> bool:
+    if spec.condition == "sql_evidence":
+        return _has_sql_evidence(spec, call)
     if spec.condition == "shell_or_string":
         shell = any(
             keyword.arg == "shell"
@@ -948,26 +1020,25 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
         env = dict(entry_envs.get(block_id, {}))
         for node in cfg.blocks[block_id].nodes:
             for call in _walk_calls(node.ast, env, ctx):
-                dotted = _node_name(call.func)
-                if dotted:
-                    spec = ctx.specs.match_sink(dotted, ctx)
-                    if spec is not None and _condition_matches(spec, call, ctx):
-                        taint = CLEAN
-                        for argument in _selected_arguments(spec, call):
-                            taint = join(taint, eval_expr(argument, env, ctx))
-                        hits = tuple(
-                            item
-                            for item in is_hit(taint, spec.kind)
-                            if not item.label.startswith("PARAM:")
+                matched = match_call_sink(call, ctx)
+                if matched is not None:
+                    spec, sink_name = matched
+                    taint = CLEAN
+                    for argument in _selected_arguments(spec, call):
+                        taint = join(taint, eval_expr(argument, env, ctx))
+                    hits = tuple(
+                        item
+                        for item in is_hit(taint, spec.kind)
+                        if not item.label.startswith("PARAM:")
+                    )
+                    for item in hits:
+                        line = getattr(call, "lineno", 0)
+                        col = getattr(call, "col_offset", 0)
+                        trace = item.trace + (Hop(line, sink_name, "sink", col + 1),)
+                        _merge_finding(
+                            findings,
+                            RawFinding(spec.id, spec, call, (item,), trace),
                         )
-                        for item in hits:
-                            line = getattr(call, "lineno", 0)
-                            col = getattr(call, "col_offset", 0)
-                            trace = item.trace + (Hop(line, dotted, "sink", col + 1),)
-                            _merge_finding(
-                                findings,
-                                RawFinding(spec.id, spec, call, (item,), trace),
-                            )
                 for finding in _summary_call_findings(call, env, ctx):
                     _merge_finding(findings, finding)
             transfer_node(node, env, ctx)

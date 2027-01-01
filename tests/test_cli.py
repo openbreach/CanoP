@@ -53,11 +53,10 @@ class CliTests(unittest.TestCase):
                 "    eval(value)\n",
                 encoding="utf-8",
             )
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = runner.invoke(
-                    cli,
-                    ["scan", str(root), "--taint-engine", "v2", "--verbose"],
-                )
+            result = runner.invoke(
+                cli,
+                ["scan", str(root), "--taint-engine", "v2", "--verbose"],
+            )
 
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn("Framework handlers detected: 1", result.output)
@@ -76,18 +75,16 @@ class CliTests(unittest.TestCase):
             source.write_text("print('hello')\n", encoding="utf-8")
             output = root / "results.json"
 
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = runner.invoke(cli, ["scan", str(root), "--json-out", str(output)])
+            result = runner.invoke(cli, ["scan", str(root), "--json-out", str(output)])
 
             self.assertEqual(result.exit_code, 0, result.output)
             output_text = unstyle(result.output)
             self.assertNotIn("Engine", output_text)
-            self.assertNotIn("Semgrep", output_text)
             report = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(report["findings"], [])
             self.assertEqual(report["security_score"], 100)
 
-    def test_v2_engine_can_be_selected_from_environment(self):
+    def test_engine_can_be_selected_from_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "app.py").write_text(
@@ -95,24 +92,47 @@ class CliTests(unittest.TestCase):
                 encoding="utf-8",
             )
             output = root / "results.json"
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = CliRunner().invoke(
-                    cli,
-                    ["scan", str(root), "--json-out", str(output)],
-                    env={"CANOP_TAINT_ENGINE": "v2"},
-                )
+            result = CliRunner().invoke(
+                cli,
+                ["scan", str(root), "--json-out", str(output)],
+                env={"CANOP_TAINT_ENGINE": "legacy"},
+            )
             self.assertEqual(result.exit_code, 0, result.output)
             report = json.loads(output.read_text(encoding="utf-8"))
 
-        self.assertEqual(unstyle(result.output).count("taint engine v2 (beta)"), 1)
         self.assertEqual(
             [
                 finding["engine"]
                 for finding in report["findings"]
                 if finding["rule_id"] == "CANOP-TAINT-CODE-INJECTION"
             ],
-            ["taint-v2"],
+            ["taint"],
         )
+
+    def test_v2_is_the_default_engine(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "app.py").write_text("eval(input())\n", encoding="utf-8")
+            output = root / "results.json"
+            result = CliRunner().invoke(
+                cli,
+                ["scan", str(root), "--json-out", str(output)],
+                env={"CANOP_TAINT_ENGINE": None},
+            )
+            self.assertEqual(result.exit_code, 0, result.output)
+            report = json.loads(output.read_text(encoding="utf-8"))
+
+        self.assertEqual(report["engine"], "taint-v2")
+        self.assertEqual([item["engine"] for item in report["findings"]], ["taint-v2"])
+
+    def test_unsupported_project_is_not_reported_as_clean(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "app.js").write_text("eval(userInput)\n", encoding="utf-8")
+            result = CliRunner().invoke(cli, ["scan", directory])
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("No Python files were scanned", unstyle(result.output))
+        self.assertNotIn("SUCCESS", unstyle(result.output))
 
     def test_both_engine_deduplicates_and_prefers_v2_trace(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -122,18 +142,17 @@ class CliTests(unittest.TestCase):
                 encoding="utf-8",
             )
             output = root / "results.json"
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = CliRunner().invoke(
-                    cli,
-                    [
-                        "scan",
-                        str(root),
-                        "--taint-engine",
-                        "both",
-                        "--json-out",
-                        str(output),
-                    ],
-                )
+            result = CliRunner().invoke(
+                cli,
+                [
+                    "scan",
+                    str(root),
+                    "--taint-engine",
+                    "both",
+                    "--json-out",
+                    str(output),
+                ],
+            )
             self.assertEqual(result.exit_code, 0, result.output)
             report = json.loads(output.read_text(encoding="utf-8"))
 
@@ -155,10 +174,7 @@ class CliTests(unittest.TestCase):
                     encoding="utf-8",
                 )
             output = root / "results.json"
-            with (
-                patch("canop.semgrep_engine.is_semgrep_available", return_value=False),
-                patch("canop.scanner._get_changed_files", return_value={"changed.py"}),
-            ):
+            with patch("canop.scanner._get_changed_files", return_value={"changed.py"}):
                 result = CliRunner().invoke(
                     cli,
                     [
@@ -179,29 +195,29 @@ class CliTests(unittest.TestCase):
         }
         self.assertEqual(v2_paths, {"changed.py"})
 
-    def test_fast_mode_disables_v2_without_beta_notice(self):
+    def test_fast_mode_disables_v2_and_warns(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "app.py").write_text("eval(input())\n", encoding="utf-8")
             output = root / "results.json"
-            with patch("canop.semgrep_engine.is_semgrep_available", return_value=False):
-                result = CliRunner().invoke(
-                    cli,
-                    [
-                        "scan",
-                        str(root),
-                        "--taint-mode",
-                        "fast",
-                        "--taint-engine",
-                        "v2",
-                        "--json-out",
-                        str(output),
-                    ],
-                )
+            result = CliRunner().invoke(
+                cli,
+                [
+                    "scan",
+                    str(root),
+                    "--taint-mode",
+                    "fast",
+                    "--taint-engine",
+                    "v2",
+                    "--json-out",
+                    str(output),
+                ],
+            )
             self.assertEqual(result.exit_code, 0, result.output)
             report = json.loads(output.read_text(encoding="utf-8"))
 
-        self.assertNotIn("taint engine v2 (beta)", unstyle(result.output))
+        self.assertIn("no checks were run", unstyle(result.output))
+        self.assertNotIn("SUCCESS", unstyle(result.output))
         self.assertNotIn("Engine", unstyle(result.output))
         self.assertNotIn("Python taint", unstyle(result.output))
         self.assertFalse(any(finding["engine"] == "taint-v2" for finding in report["findings"]))

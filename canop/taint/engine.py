@@ -14,7 +14,7 @@ from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
 from .summaries import build_function_summaries
 from .trace import TraceStep, build_trace
-from .transfer import RawFinding, TransferContext, _node_name, collect_findings, transfer_node
+from .transfer import RawFinding, TransferContext, _chained_name, collect_findings, transfer_node
 
 logger = logging.getLogger("canop.taint.engine")
 _MAX_ANALYSIS_SECONDS = 2.0
@@ -257,7 +257,7 @@ class TaintEngine:
         )
         line = getattr(finding.node, "lineno", 1)
         col = getattr(finding.node, "col_offset", 0) + 1
-        dotted = _node_name(finding.node.func) or finding.spec.name
+        dotted = _chained_name(finding.node.func) or finding.spec.name
         sink_name = context.resolve(dotted)
         if finding.trace_sink_name is not None:
             sink_name = finding.trace_sink_name
@@ -272,6 +272,9 @@ class TaintEngine:
             (spec.confidence for spec in source_specs),
             key=lambda value: confidence_rank[value],
             default="MEDIUM",
+        )
+        confidence = max(
+            confidence, finding.spec.confidence, key=lambda value: confidence_rank[value]
         )
         if any(
             hit.unknown_guard or any(hop.note.startswith("checked by ") for hop in hit.trace)

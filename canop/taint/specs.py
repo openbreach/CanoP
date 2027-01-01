@@ -42,6 +42,7 @@ class SinkSpec:
     cwe: str
     requires_import: Tuple[str, ...] = ()
     condition: Optional[str] = None
+    confidence: str = "HIGH"
 
 
 @dataclass(frozen=True)
@@ -271,6 +272,7 @@ class TaintSpecs:
                         "cwe",
                         "requires_import",
                         "condition",
+                        "confidence",
                     }
                 ),
                 sink_path,
@@ -299,18 +301,25 @@ class TaintSpecs:
                     f"{sink_path}: invalid CWE identifier {cwe!r} in entry {index}"
                 )
             requires_import = _string_list(entry, "requires_import", sink_path, index)
-            if "*" in name and (not _WILDCARD_SINK.fullmatch(name) or not requires_import):
+            condition = entry.get("condition")
+            if "*" in name and (
+                not _WILDCARD_SINK.fullmatch(name) or not (requires_import or condition)
+            ):
                 raise TaintSpecError(
                     f"{sink_path}: wildcard sinks must use '*.name' and "
-                    f"specify 'requires_import' in entry {index}"
+                    f"specify 'requires_import' or 'condition' in entry {index}"
                 )
-            condition = entry.get("condition")
             if condition is not None and (not isinstance(condition, str) or not condition.strip()):
                 raise TaintSpecError(
                     f"{sink_path}: 'condition' must be a non-empty string in entry {index}"
                 )
             if condition is not None:
                 condition = condition.strip()
+            confidence = entry.get("confidence", "HIGH")
+            if confidence not in _CONFIDENCES:
+                raise TaintSpecError(
+                    f"{sink_path}: invalid confidence {confidence!r} in entry {index}"
+                )
             sinks.append(
                 SinkSpec(
                     id=rule_id,
@@ -321,6 +330,7 @@ class TaintSpecs:
                     cwe=cwe,
                     requires_import=requires_import,
                     condition=condition,
+                    confidence=confidence,
                 )
             )
 

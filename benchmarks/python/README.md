@@ -15,7 +15,7 @@ Both analyzers run in fresh processes for timing; command startup is included.
 
 Each case's first line is `# expect: none` or `# expect: <rule_id>@<line>`.
 `safe_` and `vuln_` filenames are not used to infer expected results; the
-annotation is authoritative. The corpus has 150 labeled cases, split evenly between vulnerable examples
+annotation is authoritative. The corpus has 154 labeled cases, split evenly between vulnerable examples
 and safe controls. `--check-v2` enforces at least 150 labeled cases, at least
 40% safe cases, exact expected rule IDs and locations, and the 5-second
 synthetic 10K LOC limit. It includes import aliases and `from ... import ...`,

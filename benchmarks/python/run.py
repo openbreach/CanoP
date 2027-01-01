@@ -314,8 +314,8 @@ def render_results(cases: list[Case], runs: list[EngineRun], scale_runs: list[En
             "",
             "Real-world detection quality has not been measured. Evaluating "
             "pinned applications, manually reviewing findings, and comparing "
-            "vulnerable and patched revisions are still needed. Keep v2 opt-in "
-            "until this broader validation is complete.",
+            "vulnerable and patched revisions are still needed. Treat v2 results "
+            "as preliminary until this broader validation is complete.",
             "",
             "No random inputs are used. The case annotations and tool configuration "
             "are version-controlled alongside this report.",
