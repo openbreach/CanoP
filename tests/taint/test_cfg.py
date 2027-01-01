@@ -540,7 +540,7 @@ class CFGBuilderTests(unittest.TestCase):
         function = ast.parse("def f():\n    pass\n").body[0]
 
         with patch(
-            "canop.taint.cfg.time.monotonic",
+            "canop.taint.cfg.time.process_time",
             side_effect=[0.0, 0.0, 0.0, 3.0],
         ):
             with self.assertRaises(CFGBuildLimitError):

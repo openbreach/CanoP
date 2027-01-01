@@ -11,6 +11,16 @@ All notable changes to CanoP are documented here.
 - The v2 engine no longer reports values that SQLAlchemy binds as parameters, such as `filter_by(name=value)`.
 - The v2 engine now follows data through classes and `self` fields, inheritance, module globals, closures, lambdas, callbacks, generators, `match` captures, function-local imports, and containers changed in place, all within one file.
 - The v2 engine now respects validation done inside helper functions, and no longer checks loop bodies against values from before the loop.
+- Added detection of cross-site scripting in HTML returned from Flask views and in Flask, Django, and FastAPI response objects.
+- Added `pathlib`, `codecs.open`, and more `os` file operations as path traversal sinks, and Flask's `query_string`, `view_args`, and `get_data()` as sources.
+- Added detection of functions that insert a parameter into an SQL statement as a value, such as `"... WHERE name = '%s'" % name`, even when no caller is visible.
+- Added SQL injection support for more database libraries, including MySQL Connector, psycopg 3, asyncpg, and pandas, and for Django `raw()` queries.
+- Added deserialization sinks for `pickle.load`, `dill`, `cloudpickle`, `joblib`, NumPy, PyTorch, pandas, and more `yaml` loaders. `yaml.load(data, SafeLoader)` is no longer reported.
+- `--taint-mode deep` now also reports parameters that reach code execution or deserialization calls, at low confidence.
+- Reduced false alarms: URLs built with `url_for` or `reverse`, text placed after a fixed host, host allowlists, `..` checks, resolved base-directory checks, and Flask session data are now understood.
+- Requests to a fixed host are no longer reported as SSRF when only the path or query is untrusted.
+- Large projects are now scanned in up to four processes.
+- Fixed a crash on Windows when output is sent to `NUL`.
 - Added `TIERS.md`, which explains what is free and what is planned for a paid version.
 - Added a language support table, a known limitations page, and a code of conduct.
 - CanoP now scans Python files only, and warns instead of reporting success when no Python files or checks were run.

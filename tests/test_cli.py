@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +13,17 @@ from canop.cli import cli
 
 
 class CliTests(unittest.TestCase):
+    def test_scan_runs_with_output_discarded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "app.py").write_text("value = 1\n", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-m", "canop.cli", "scan", directory],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_no_arguments_shows_help(self):
         result = CliRunner().invoke(cli, [])
 

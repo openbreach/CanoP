@@ -19,6 +19,9 @@ sources:
   - {id: flask.json, kind: attr, name: flask.request.json, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
   - {id: flask.get_json, kind: call, name: flask.request.get_json, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
   - {id: flask.data, kind: attr, name: flask.request.data, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.get_data, kind: call, name: flask.request.get_data, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.query_string, kind: attr, name: flask.request.query_string, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
+  - {id: flask.view_args, kind: attr, name: flask.request.view_args, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
   - {id: flask.files, kind: attr, name: flask.request.files, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
   - {id: flask.files.get, kind: call, name: flask.request.files.get, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}
   - {id: flask.files.getlist, kind: call, name: flask.request.files.getlist, label: HTTP_REQUEST, confidence: HIGH, requires_import: [flask]}

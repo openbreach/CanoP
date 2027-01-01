@@ -31,6 +31,15 @@ class Item:
 
 Taint = FrozenSet[Item]
 CLEAN: Taint = frozenset()
+
+# Facts share ``Item.neutralized`` with sink kinds, and are named ``kind:fact``.
+NO_PARENT = "path:no-parent"
+RELATIVE = "path:relative"
+RESOLVED = "path:resolved"
+PATH_OBJECT = "path:object"
+SQL_VALUE = "sql:value"  # Placed where a statement expects a value, not a name.
+OPAQUE = "xss:opaque"  # Returned by a call that may escape or wrap the value.
+NOT_TEXT = "xss:not-text"  # Held in a container, so not sent as HTML.
 Env = Dict[str, Taint]
 
 
@@ -62,8 +71,25 @@ def neutralize(t: Taint, kinds: Union[AbstractSet[str], str]) -> Taint:
     )
 
 
+def without_facts(t: Taint, facts: AbstractSet[str]) -> Taint:
+    """Forget facts that stop being true when a value is transformed."""
+    if not any(item.neutralized & facts for item in t):
+        return t
+    return frozenset(
+        Item(item.label, item.origin, item.neutralized - facts, item.trace, item.unknown_guard)
+        for item in t
+    )
+
+
+def _is_neutralized(item: Item, sink_kind: str) -> bool:
+    if sink_kind in item.neutralized or "*" in item.neutralized:
+        return True
+    # A relative path without parent references stays inside its base directory.
+    return sink_kind == "path" and {NO_PARENT, RELATIVE} <= item.neutralized
+
+
 def is_hit(t: Taint, sink_kind: str) -> List[Item]:
-    hits = [item for item in t if sink_kind not in item.neutralized and "*" not in item.neutralized]
+    hits = [item for item in t if not _is_neutralized(item, sink_kind)]
     return sorted(
         hits,
         key=lambda item: (

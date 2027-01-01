@@ -1,5 +1,7 @@
+import io
 import json
 import os
+import sys
 
 import click
 from rich.console import Console
@@ -41,6 +43,10 @@ def cli(ctx):
       legacy    Use the older Python taint analyzer
       both      Run both analyzers and prefer v2 traces for duplicates
     """
+    # Consoles and NUL on Windows may not support every character Rich prints.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
 
@@ -152,6 +158,7 @@ def scan(
                 on_file=on_file,
                 taint_mode=taint_mode,
                 taint_engine=taint_engine,
+                parallel=True,
             )
 
         findings = results["findings"]

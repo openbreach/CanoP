@@ -11,6 +11,7 @@ from typing import (
     Optional,
     Protocol,
     Sequence,
+    Set,
     Tuple,
 )
 
@@ -111,7 +112,7 @@ class Solver:
         if self.cfg.entry not in blocks:
             raise ValueError(f"CFG entry block {self.cfg.entry} is missing")
 
-        deadline = time.monotonic() + self.deadline_s
+        deadline = time.process_time() + self.deadline_s
         max_iterations = len(blocks) * 20
         order = self._reverse_postorder()
         entry_env: Dict[int, Env] = {block_id: {} for block_id in sorted(blocks)}
@@ -119,9 +120,10 @@ class Solver:
         worklist = deque(order)
         queued = set(order)
         iterations = 0
+        visited: Set[int] = set()
 
         while worklist:
-            if time.monotonic() > deadline:
+            if time.process_time() > deadline:
                 raise AnalysisBudgetExceeded(
                     f"analysis exceeded the {self.deadline_s:g}-second limit"
                 )
@@ -151,6 +153,9 @@ class Solver:
             entry_changed = not env_equal(entry_env[block_id], incoming)
             if entry_changed:
                 entry_env[block_id] = incoming
+            elif block_id in visited:
+                continue
+            visited.add(block_id)
 
             new_out = run_nodes(blocks[block_id], dict(incoming), self.transfer_node)
             if not env_equal(out_env[block_id], new_out):
@@ -159,7 +164,7 @@ class Solver:
                     if edge.dst in blocks and edge.dst not in queued:
                         worklist.append(edge.dst)
                         queued.add(edge.dst)
-            if time.monotonic() > deadline:
+            if time.process_time() > deadline:
                 raise AnalysisBudgetExceeded(
                     f"analysis exceeded the {self.deadline_s:g}-second limit"
                 )

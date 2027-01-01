@@ -2,22 +2,28 @@
 
 import ast
 import logging
+import os
 import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 
 from ..ignore import _is_ignored, _load_ignore_patterns
 from .cfg import CFGBuilder, Edge
 from .guards import refine_edge
-from .python_models import ImportMap, detect_framework_handler
+from .lattice import SQL_VALUE, Item, Origin
+from .python_models import ImportMap, detect_framework_handler, is_flask_view
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
-from .summaries import Scope, build_function_summaries
+from .summaries import Scope, SummaryIndex, build_function_summaries
 from .trace import TraceStep, build_trace
 from .transfer import RawFinding, TransferContext, _chained_name, collect_findings, transfer_node
 
 logger = logging.getLogger("canop.taint.engine")
 _MAX_ANALYSIS_SECONDS = 2.0
+_MAX_JOBS = 4
+# Starting worker processes costs more than it saves below this much source code.
+_PARALLEL_BYTES = 400_000
 _IGNORED_DIRS = {
     ".git",
     ".venv",
@@ -39,6 +45,15 @@ _LEGACY_RULE_IDS = {
     "subprocess.Popen": "CANOP-TAINT-COMMAND-INJECTION",
     "cursor.execute": "CANOP-TAINT-SQL-INJECTION",
     "connection.execute": "CANOP-TAINT-SQL-INJECTION",
+}
+_TEXT_ANNOTATIONS = {"Any", "AnyStr", "str"}
+_PATH_PROBES = {
+    "py.os.path.exists",
+    "py.os.path.isfile",
+    "py.os.path.isdir",
+    "py.pathlib.exists",
+    "py.pathlib.is_file",
+    "py.pathlib.is_dir",
 }
 _CATEGORY_BY_KIND = {
     "code": "code-injection",
@@ -69,21 +84,76 @@ def _without_repeats(findings: List[dict]) -> List[dict]:
         for item in findings
         if item["sink"]["line"] == item["line"]
     }
+    # Checking whether a path exists adds nothing once its use is reported.
+    used_paths = {
+        item["source"]["line"]
+        for item in findings
+        if item["cwe"] == "CWE-22" and item["rule_id"] not in _PATH_PROBES
+    }
     return [
         item
         for item in findings
-        if item["sink"]["line"] == item["line"]
-        or (item["rule_id"], item["sink"]["line"], item["source"]["line"]) not in direct
+        if (
+            item["sink"]["line"] == item["line"]
+            or (item["rule_id"], item["sink"]["line"], item["source"]["line"]) not in direct
+        )
+        and not (item["rule_id"] in _PATH_PROBES and item["source"]["line"] in used_paths)
     ]
 
 
+def _may_be_text(annotation: Optional[ast.expr]) -> bool:
+    """Return whether a parameter can hold text, given its annotation."""
+    if annotation is None:
+        return True
+    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+        return any(name in annotation.value for name in _TEXT_ANNOTATIONS)
+    return any(
+        (isinstance(node, ast.Name) and node.id in _TEXT_ANNOTATIONS)
+        or (isinstance(node, ast.Attribute) and node.attr in _TEXT_ANNOTATIONS)
+        for node in ast.walk(annotation)
+    )
+
+
+class _MessageCollector(logging.Handler):
+    """Keep a worker's warnings so the main process can log them."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.messages: List[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+
+_worker: Optional["TaintEngine"] = None
+_worker_messages = _MessageCollector()
+
+
+def _start_worker(taint_mode: str) -> None:
+    global _worker
+    _worker = TaintEngine(taint_mode)
+    package = logging.getLogger("canop.taint")
+    package.addHandler(_worker_messages)
+    package.propagate = False
+
+
+def _run_worker(task: Tuple[Path, str]) -> Tuple[List[dict], int, List[str]]:
+    assert _worker is not None
+    _worker.framework_handler_count = 0
+    _worker_messages.messages = []
+    findings = _worker._analyze_file(*task)
+    return findings, _worker.framework_handler_count, _worker_messages.messages
+
+
 class TaintEngine:
-    def __init__(self, taint_mode: str = "balanced") -> None:
+    def __init__(self, taint_mode: str = "balanced", parallel: bool = False) -> None:
+        """Create an engine. Only use ``parallel`` from a program's main module."""
         if taint_mode not in {"fast", "balanced", "deep"}:
             raise ValueError(
                 f"unsupported taint mode {taint_mode!r}; expected fast, balanced, or deep"
             )
         self.taint_mode = taint_mode
+        self.parallel = parallel
         self.framework_handler_count = 0
         self.specs = (
             None
@@ -106,7 +176,7 @@ class TaintEngine:
             if changed_files is None
             else {self._normalize_path(path) for path in changed_files}
         )
-        findings: List[dict] = []
+        tasks: List[Tuple[Path, str]] = []
 
         for path in sorted(root.rglob("*.py")):
             if any(part in _IGNORED_DIRS for part in path.relative_to(root).parts):
@@ -116,34 +186,10 @@ class TaintEngine:
                 continue
             if ignore_patterns and _is_ignored(rel_path, ignore_patterns):
                 continue
-
-            try:
-                source = path.read_text(encoding="utf-8")
-                tree = ast.parse(source, filename=str(path))
-            except Exception as exc:
-                line = getattr(exc, "lineno", None)
-                suffix = f":{line}" if line else ""
-                logger.warning("analysis_skipped %s%s: %s", rel_path, suffix, exc)
-                continue
-
-            lines = source.splitlines()
-            import_map = ImportMap.build(tree)
-            assert self.specs is not None
-            summaries = build_function_summaries(
-                tree,
-                self.specs,
-                import_map=import_map,
-                taint_mode=self.taint_mode,
-            )
-            file_findings = [
-                finding
-                for scope in summaries.scopes()
-                for finding in self._analyze_scope(scope, tree, rel_path, lines)
-            ]
-            findings.extend(_without_repeats(file_findings))
+            tasks.append((path, rel_path))
 
         return sorted(
-            findings,
+            self._analyze_tasks(tasks),
             key=lambda finding: (
                 finding["path"],
                 finding["line"],
@@ -151,6 +197,112 @@ class TaintEngine:
                 finding["rule_id"],
             ),
         )
+
+    def _analyze_tasks(self, tasks: List[Tuple[Path, str]]) -> List[dict]:
+        jobs = min(_MAX_JOBS, (os.cpu_count() or 1) // 2, len(tasks)) if self.parallel else 1
+        if jobs > 1:
+            sizes = {path: path.stat().st_size for path, _ in tasks if path.is_file()}
+            if sum(sizes.values()) >= _PARALLEL_BYTES:
+                # Start with the largest files so that no worker finishes long after the rest.
+                tasks = sorted(tasks, key=lambda task: -sizes.get(task[0], 0))
+                return self._analyze_in_processes(tasks, jobs)
+        return [finding for task in tasks for finding in self._analyze_file(*task)]
+
+    def _analyze_in_processes(self, tasks: List[Tuple[Path, str]], jobs: int) -> List[dict]:
+        findings: List[dict] = []
+        with ProcessPoolExecutor(
+            jobs, initializer=_start_worker, initargs=(self.taint_mode,)
+        ) as pool:
+            for found, handlers, messages in pool.map(_run_worker, tasks):
+                findings.extend(found)
+                self.framework_handler_count += handlers
+                for message in messages:
+                    logger.warning("%s", message)
+        return findings
+
+    def _analyze_file(self, path: Path, rel_path: str) -> List[dict]:
+        try:
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(path))
+        except Exception as exc:
+            line = getattr(exc, "lineno", None)
+            suffix = f":{line}" if line else ""
+            logger.warning("analysis_skipped %s%s: %s", rel_path, suffix, exc)
+            return []
+
+        lines = source.splitlines()
+        assert self.specs is not None
+        summaries = build_function_summaries(
+            tree,
+            self.specs,
+            import_map=ImportMap.build(tree),
+            taint_mode=self.taint_mode,
+        )
+        findings = [
+            finding
+            for scope in summaries.scopes()
+            for finding in self._analyze_scope(scope, tree, rel_path, lines)
+        ]
+        reported = {(finding["cwe"], finding["sink"]["line"]) for finding in findings}
+        findings.extend(
+            finding
+            for finding in self._parameter_findings(summaries, rel_path, lines)
+            if (finding["cwe"], finding["sink"]["line"]) not in reported
+        )
+        return _without_repeats(findings)
+
+    def _parameter_findings(
+        self, summaries: SummaryIndex, rel_path: str, lines: List[str]
+    ) -> List[dict]:
+        """Report helpers that are unsafe for any caller who passes untrusted text."""
+        context = summaries.base_context
+        specs = {spec.id: spec for spec in context.specs.sinks}
+        findings: Dict[Tuple[str, int, int], dict] = {}
+        for name, function in summaries.functions.items():
+            summary = summaries.summaries.get(name)
+            if summary is None or summaries.resolver.callers.get(name):
+                # Callers in this file show what is really passed.
+                continue
+            arguments = function.node.args
+            annotations = {
+                argument.arg: argument.annotation
+                for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs)
+            }
+            for index, hits in summary.param_to_sink.items():
+                parameter = summary.params[index] if index < len(summary.params) else ""
+                if not parameter or not _may_be_text(annotations.get(parameter)):
+                    continue
+                for hit in hits:
+                    misplaced = hit.kind == "sql" and SQL_VALUE in hit.neutralized_so_far
+                    audited = self.taint_mode == "deep" and hit.kind in {"code", "deser"}
+                    if not (misplaced or audited) or any(
+                        hop.note.startswith("summary") for hop in hit.path
+                    ):
+                        continue
+                    node = ast.Call(ast.Name(hit.name, ast.Load()), [], [])
+                    node.lineno, node.col_offset = hit.line, hit.col
+                    origin = Origin("PARAMETER", "param", function.node.lineno, 0)
+                    item = Item("PARAMETER", origin, hit.neutralized_so_far, hit.path)
+                    raw = RawFinding(
+                        hit.rule_id,
+                        specs[hit.rule_id],
+                        node,
+                        (item,),
+                        hit.path,
+                        trace_sink_name=hit.name,
+                    )
+                    finding = self._finding(raw, context, rel_path, lines)
+                    if misplaced:
+                        finding["message"] = (
+                            f"Parameter '{parameter}' is inserted into an SQL statement as text."
+                        )
+                    else:
+                        finding["confidence"] = "LOW"
+                        finding["message"] = (
+                            f"Parameter '{parameter}' reaches a dangerous {hit.kind} sink."
+                        )
+                    findings.setdefault((hit.rule_id, hit.line, hit.col), finding)
+        return list(findings.values())
 
     def _analyze_scope(
         self,
@@ -160,14 +312,15 @@ class TaintEngine:
         lines: List[str],
     ) -> List[dict]:
         try:
-            started = time.monotonic()
+            started = time.process_time()
             context = scope.context
             cfg = CFGBuilder().build(scope.body)
             if isinstance(scope.body, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 _, _, detected = detect_framework_handler(scope.body, module)
                 if detected:
                     self.framework_handler_count += 1
-            remaining = _MAX_ANALYSIS_SECONDS - (time.monotonic() - started)
+                context.html_view = is_flask_view(scope.body, context.imports)
+            remaining = _MAX_ANALYSIS_SECONDS - (time.process_time() - started)
             if remaining <= 0:
                 raise AnalysisBudgetExceeded(
                     f"analysis exceeded the {_MAX_ANALYSIS_SECONDS:g}-second limit"
@@ -185,7 +338,7 @@ class TaintEngine:
                 self._finding(finding, context, rel_path, lines)
                 for finding in collect_findings(cfg, entry_envs, context)
             ]
-            if time.monotonic() - started > _MAX_ANALYSIS_SECONDS:
+            if time.process_time() - started > _MAX_ANALYSIS_SECONDS:
                 raise AnalysisBudgetExceeded(
                     f"analysis exceeded the {_MAX_ANALYSIS_SECONDS:g}-second limit"
                 )

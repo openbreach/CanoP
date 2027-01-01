@@ -178,6 +178,21 @@ def detect_framework_handler(
     return "", [], False
 
 
+def is_flask_view(scope: ast.AST, imports: Set[str]) -> bool:
+    """Return whether a function's return value is sent as an HTML response."""
+    if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return False
+    roots = {name.partition(".")[0] for name in imports}
+    return (
+        "flask" in roots
+        and "fastapi" not in roots
+        and any(
+            _decorator_name(decorator).rpartition(".")[2] in _ROUTE_SUFFIXES
+            for decorator in scope.decorator_list
+        )
+    )
+
+
 def _annotation_name(annotation: ast.AST) -> str:
     if isinstance(annotation, ast.Name):
         return annotation.id

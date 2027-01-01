@@ -11,3 +11,7 @@ sanitizers:
   - {id: os.path.basename, name: os.path.basename, neutralizes: [path]}
   - {id: werkzeug.secure_filename, name: werkzeug.utils.secure_filename, neutralizes: [path]}
   - {id: ast.literal_eval, name: ast.literal_eval, neutralizes: [code]}
+  # These build URLs within the same site.
+  - {id: flask.url_for, name: flask.url_for, neutralizes: [redirect]}
+  - {id: django.reverse, name: django.urls.reverse, neutralizes: [redirect]}
+  - {id: django.reverse_lazy, name: django.urls.reverse_lazy, neutralizes: [redirect]}
