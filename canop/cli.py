@@ -34,7 +34,7 @@ def cli(ctx):
 
     \b
     Taint modes:
-      fast      Disable taint analysis
+      fast      Only check for secrets, weak crypto, and insecure settings
       balanced  Run Python taint analysis (default)
       deep      Run the extended Python taint analysis
 
@@ -112,6 +112,12 @@ def cli(ctx):
     help="Python taint engine: v2, legacy, or both",
 )
 @click.option(
+    "--min-confidence",
+    type=click.Choice(["low", "medium", "high"], case_sensitive=False),
+    default=None,
+    help="Hide findings below this confidence (default: medium, or low in deep mode)",
+)
+@click.option(
     "--verbose", is_flag=True, default=False, help="Show framework and analysis diagnostics"
 )
 def scan(
@@ -126,10 +132,12 @@ def scan(
     limit,
     taint_mode,
     taint_engine,
+    min_confidence,
     verbose,
 ):
     """Scan a directory of Python code for security vulnerabilities"""
 
+    min_confidence = min_confidence or ("low" if taint_mode == "deep" else "medium")
     try:
         if changed:
             console.print(
@@ -159,6 +167,7 @@ def scan(
                 taint_mode=taint_mode,
                 taint_engine=taint_engine,
                 parallel=True,
+                min_confidence=min_confidence.upper(),
             )
 
         findings = results["findings"]
@@ -205,6 +214,11 @@ def scan(
             )
         summary_text.append(f"Duration      : {results['duration_ms']}ms\n")
         summary_text.append(f"Findings      : {len(findings)}\n")
+        if results["hidden_findings"]:
+            summary_text.append(
+                f"Hidden        : {results['hidden_findings']} below {min_confidence} "
+                "confidence (--min-confidence low)\n"
+            )
         if verbose and taint_engine in {"v2", "both"}:
             summary_text.append(
                 f"Framework handlers detected: {results.get('framework_handler_count', 0)}\n"
@@ -249,6 +263,12 @@ def scan(
             "configuration": "Misconfiguration",
             "auth": "Auth Weakness",
             "ssrf": "SSRF",
+            "open-redirect": "Open Redirect",
+            "code-injection": "Code Injection",
+            "command-injection": "Command Injection",
+            "ldap-injection": "LDAP Injection",
+            "template-injection": "Template Injection",
+            "xpath-injection": "XPath Injection",
             "information-exposure": "Info Exposure",
             "dos": "DoS",
             "timing-attack": "Timing Attack",
@@ -318,10 +338,10 @@ def scan(
                         shown_rules.add(f["rule_id"])
         elif results["files_scanned"] == 0:
             console.print("[yellow][WARNING] No Python files were scanned.[/yellow]")
-        elif results["engine"] == "none" and not rule_count:
+        elif taint_mode == "fast":
             console.print(
-                "[yellow][WARNING] Taint analysis is off (--taint-mode fast), "
-                "so no checks were run.[/yellow]"
+                "[yellow][WARNING] No problems found, but taint analysis is off "
+                "(--taint-mode fast), so injection flaws were not checked.[/yellow]"
             )
         else:
             console.print(

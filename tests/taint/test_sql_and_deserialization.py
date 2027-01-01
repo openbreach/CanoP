@@ -51,6 +51,7 @@ SAFE = {
     "escaped_name": 'db.reader.execute(f"select * from {escape_sqlite(value)}")',
     "quoted_name": 'db.reader.execute("select * from " + quote_identifier(value))',
     "composed": 'db.reader.execute(sql.SQL("select {}").format(sql.Identifier(value)))',
+    "api_client": "payment.client.execute(value)",
     "numpy_default": "np.load(value)",
     "torch_weights": "torch.load(value, weights_only=True)",
     "yaml_safe": "yaml.safe_load(value)",

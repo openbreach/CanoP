@@ -11,6 +11,11 @@ All notable changes to CanoP are documented here.
 - The v2 engine no longer reports values that SQLAlchemy binds as parameters, such as `filter_by(name=value)`.
 - The v2 engine now follows data through classes and `self` fields, inheritance, module globals, closures, lambdas, callbacks, generators, `match` captures, function-local imports, and containers changed in place, all within one file.
 - The v2 engine now respects validation done inside helper functions, and no longer checks loop bodies against values from before the loop.
+- Added 29 checks for hardcoded secrets, weak cryptography, and insecure settings. Secrets are hidden in reports.
+- Added LDAP, XPath, and template injection.
+- Added `--min-confidence`. Low-confidence findings and findings in test files are now hidden by default, and the summary shows how many.
+- `# canop: ignore` comments now work for every finding, and can name a rule, as in `# canop: ignore[crypto.weak-hash]`.
+- `--taint-mode fast` now runs the checks that do not need taint analysis.
 - Added detection of cross-site scripting in HTML returned from Flask views and in Flask, Django, and FastAPI response objects.
 - Added `pathlib`, `codecs.open`, and more `os` file operations as path traversal sinks, and Flask's `query_string`, `view_args`, and `get_data()` as sources.
 - Added detection of functions that insert a parameter into an SQL statement as a value, such as `"... WHERE name = '%s'" % name`, even when no caller is visible.

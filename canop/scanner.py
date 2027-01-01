@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from canop.ignore import _is_ignored, _load_ignore_patterns
+from canop.ignore import _is_ignored, _is_test_file, _load_ignore_patterns
 
 logger = logging.getLogger("canop.scanner")
 
@@ -386,6 +386,7 @@ def _count_language_breakdown(findings_list: list) -> Dict[str, int]:
     return breakdown
 
 
+_CONFIDENCE_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
 _ENGINE_LABELS = {
     "legacy": "taint",
     "v2": "taint-v2",
@@ -400,13 +401,15 @@ def run_scan(
     taint_mode: str = "balanced",
     taint_engine: str = "v2",
     parallel: bool = False,
+    min_confidence: str = "LOW",
 ) -> dict:
     """
     Scan the directory tree at `path` for security vulnerabilities.
     Returns a dict with `scan_id`, `summary`, `findings`, and `security_score`.
 
     Engine strategy:
-      1. Run Python taint analysis unless taint_mode is "fast".
+      1. Run Python taint analysis unless taint_mode is "fast", and check for
+         secrets, weak cryptography, and insecure settings.
       2. Run any bundled regex rules.
       3. Merge and deduplicate results.
 
@@ -417,9 +420,12 @@ def run_scan(
         taint_engine: Python taint engine: legacy, v2, or both.
         parallel: Analyze large projects in several processes. Only use this from a
             program's main module, because workers import it again.
+        min_confidence: Leave out findings below this confidence: LOW, MEDIUM, or HIGH.
     """
     if taint_engine not in {"legacy", "v2", "both"}:
         raise ValueError("taint_engine must be legacy, v2, or both")
+    if min_confidence not in _CONFIDENCE_RANK:
+        raise ValueError("min_confidence must be LOW, MEDIUM, or HIGH")
 
     t0 = time.perf_counter()
     path_obj = Path(path).resolve()
@@ -429,7 +435,7 @@ def run_scan(
     lines_scanned = 0
     files_skipped_ignore = 0
     framework_handler_count = 0
-    engine_used = "none" if taint_mode == "fast" else _ENGINE_LABELS[taint_engine]
+    engine_used = "checks" if taint_mode == "fast" else _ENGINE_LABELS[taint_engine]
 
     # Load .canopignore patterns
     ignore_patterns = _load_ignore_patterns(path_obj)
@@ -439,27 +445,25 @@ def run_scan(
     if changed_only:
         changed_files = _get_changed_files(path_obj)
 
-    # ── Phase 1: Python taint analysis (balanced/deep) ───────────────────
-    if taint_mode in {"balanced", "deep"}:
+    # ── Phase 1: Python analysis ─────────────────────────────────────────
+    if taint_mode in {"fast", "balanced", "deep"}:
         legacy_findings = []
         try:
-            if taint_engine in {"legacy", "both"}:
+            if taint_mode != "fast" and taint_engine in {"legacy", "both"}:
                 from canop.python_taint import PythonTaintAnalyzer
 
                 legacy_findings = PythonTaintAnalyzer().analyze_files(
                     path_obj,
                     changed_files=changed_files,
                 )
-            v2_findings = []
-            if taint_engine in {"v2", "both"}:
-                from canop.taint.engine import TaintEngine
+            from canop.taint.engine import TaintEngine
 
-                taint_engine_v2 = TaintEngine(taint_mode, parallel=parallel)
-                v2_findings = taint_engine_v2.analyze_files(
-                    path_obj,
-                    changed_files=changed_files,
-                )
-                framework_handler_count = taint_engine_v2.framework_handler_count
+            # The other checks run with every engine, and when taint analysis is off.
+            analyzer = TaintEngine(
+                "fast" if taint_engine == "legacy" else taint_mode, parallel=parallel, checks=True
+            )
+            v2_findings = analyzer.analyze_files(path_obj, changed_files=changed_files)
+            framework_handler_count = analyzer.framework_handler_count
 
             if taint_engine == "both":
                 merged = {
@@ -469,13 +473,11 @@ def run_scan(
                     {(item["rule_id"], item["path"], item["line"]): item for item in v2_findings}
                 )
                 taint_findings = list(merged.values())
-            elif taint_engine == "v2":
-                taint_findings = v2_findings
             else:
-                taint_findings = legacy_findings
+                taint_findings = legacy_findings + v2_findings
 
             for taint_finding in taint_findings:
-                taint_finding["taint_mode"] = taint_mode
+                is_taint = taint_finding["engine"] != "checks"
                 findings.append(
                     Finding(
                         rule_id=taint_finding["rule_id"],
@@ -493,7 +495,7 @@ def run_scan(
                         sink=taint_finding["sink"],
                         trace=taint_finding["trace"],
                         engine=taint_finding["engine"],
-                        taint_mode=taint_mode,
+                        taint_mode=taint_mode if is_taint else None,
                     )
                 )
         except (OSError, RuntimeError, ValueError, SyntaxError) as exc:
@@ -602,7 +604,12 @@ def run_scan(
         if key not in seen:
             seen.add(key)
             unique.append(f)
-    findings = unique
+    for f in unique:
+        if _is_test_file(f.path):
+            f.confidence = "LOW"
+    threshold = _CONFIDENCE_RANK[min_confidence]
+    findings = [f for f in unique if _CONFIDENCE_RANK.get(f.confidence, 1) >= threshold]
+    hidden_findings = len(unique) - len(findings)
 
     # Sort by severity weight
     severity_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
@@ -660,6 +667,8 @@ def run_scan(
         "category_count": len(categories),
         "language_breakdown": language_breakdown,
         "framework_handler_count": framework_handler_count,
+        "min_confidence": min_confidence,
+        "hidden_findings": hidden_findings,
     }
 
 

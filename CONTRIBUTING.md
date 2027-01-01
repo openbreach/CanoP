@@ -27,6 +27,12 @@ Add one vulnerable and one safe case under `benchmarks/python/cases/`, then run 
 
 Write entries from the library's own documentation. Do not copy or adapt rules from other scanners, including the Semgrep registry; their licenses may not allow it.
 
+## Adding Another Check
+
+Secrets, cryptography, and settings checks are described in `canop/rules/checks.yml`. To report a function or constant wherever it is used, add its full name under `calls` or `references`. Checks that need more context are written in `canop/checks/runner.py`.
+
+Every check needs a vulnerable example and a safe look-alike in `tests/test_checks.py`.
+
 ## Python Core Development
 
 If you'd like to contribute to the core CLI engine (`canop/`):

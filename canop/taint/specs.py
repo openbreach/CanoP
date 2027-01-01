@@ -72,7 +72,9 @@ _CLEAN_METHODS = frozenset(
         "__contains__",
     }
 )
-_SINK_KINDS = frozenset({"code", "cmd", "sql", "path", "ssrf", "xss", "deser", "redirect"})
+_SINK_KINDS = frozenset(
+    {"code", "cmd", "sql", "path", "ssrf", "xss", "deser", "redirect"}
+) | frozenset({"ldap", "template", "xpath"})
 _SEVERITIES = frozenset({"CRITICAL", "HIGH", "MEDIUM", "LOW"})
 _CONFIDENCES = frozenset({"HIGH", "MEDIUM", "LOW"})
 _MODES = frozenset({"balanced", "deep"})

@@ -29,9 +29,17 @@ CanoP scans Python files only. See the language table in the [README](README.md#
 - **Unusual validation:** custom checks that CanoP does not recognize can cause false positives.
 - **Implicit flows:** choosing between fixed values based on untrusted input is not reported.
 
-## Not checked
+## Secrets, cryptography, and settings
 
-Hardcoded secrets, weak cryptography, insecure configuration, and vulnerable dependencies.
+- Only Python files are checked, so secrets in `.env`, YAML, or notebooks are missed.
+- Passwords and secrets are recognized by the name they are assigned to. A secret in a variable with an unrelated name is only found if it has a known provider format.
+- Weak hashes and the `random` module are low confidence, and hidden by default, unless a nearby name suggests a security use.
+- Settings are checked where they are written. A value changed later or loaded from elsewhere is not followed.
+- Vulnerable dependencies are not checked.
+
+## Hidden by default
+
+Low-confidence findings are hidden. This includes everything in test files, and insecure settings and hardcoded passwords in example folders. Use `--min-confidence low` to see them.
 
 ## Skipped code
 

@@ -1,0 +1,262 @@
+# Checks that look at one call, name, or value instead of following data.
+# `calls` and `references` are matched after resolving imports. Entries without
+# either are found by code in canop/checks/, which needs more context.
+checks:
+  # Secrets
+  - id: secrets.provider-key
+    category: secrets
+    severity: CRITICAL
+    confidence: HIGH
+    cwe: CWE-798
+    message: "A live credential is stored in the code ({detail})."
+    fix: "Revoke this credential, then load a new one from an environment variable or secrets manager."
+  - id: secrets.private-key
+    category: secrets
+    severity: CRITICAL
+    confidence: HIGH
+    cwe: CWE-321
+    message: "A private key is stored in the code."
+    fix: "Replace this key, and keep the new one outside the repository."
+  - id: secrets.connection-string
+    category: secrets
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-798
+    message: "A connection string contains a password."
+    fix: "Change the password, and load the connection string from the environment."
+  - id: secrets.hardcoded-password
+    category: secrets
+    severity: HIGH
+    confidence: MEDIUM
+    cwe: CWE-259
+    message: "'{detail}' is set to a password written in the code."
+    fix: "Load the password from an environment variable or secrets manager."
+  - id: secrets.hardcoded-secret
+    category: secrets
+    severity: HIGH
+    confidence: MEDIUM
+    cwe: CWE-798
+    message: "'{detail}' is set to a secret written in the code."
+    fix: "Load the secret from an environment variable or secrets manager."
+
+  # Cryptography
+  - id: crypto.weak-hash
+    category: crypto
+    severity: MEDIUM
+    confidence: LOW
+    cwe: CWE-328
+    message: "{detail} is a broken hash function."
+    fix: "Use SHA-256 or stronger, or pass usedforsecurity=False if this is not for security."
+  - id: crypto.password-hash
+    category: crypto
+    severity: HIGH
+    confidence: MEDIUM
+    cwe: CWE-916
+    message: "{detail} is too fast to protect passwords."
+    fix: "Hash passwords with Argon2, scrypt, or bcrypt."
+  - id: crypto.weak-random
+    category: crypto
+    severity: MEDIUM
+    confidence: LOW
+    cwe: CWE-330
+    message: "The random module is predictable and must not create security values."
+    fix: "Use the secrets module."
+  - id: crypto.weak-cipher
+    category: crypto
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-327
+    message: "{detail} is a broken or outdated cipher."
+    fix: "Use AES-GCM or ChaCha20-Poly1305."
+    calls:
+      - Crypto.Cipher.ARC2.new
+      - Crypto.Cipher.ARC4.new
+      - Crypto.Cipher.Blowfish.new
+      - Crypto.Cipher.CAST.new
+      - Crypto.Cipher.DES.new
+      - Crypto.Cipher.DES3.new
+      - Crypto.Cipher.XOR.new
+      - Cryptodome.Cipher.ARC2.new
+      - Cryptodome.Cipher.ARC4.new
+      - Cryptodome.Cipher.Blowfish.new
+      - Cryptodome.Cipher.CAST.new
+      - Cryptodome.Cipher.DES.new
+      - Cryptodome.Cipher.DES3.new
+      - cryptography.hazmat.primitives.ciphers.algorithms.ARC4
+      - cryptography.hazmat.primitives.ciphers.algorithms.Blowfish
+      - cryptography.hazmat.primitives.ciphers.algorithms.CAST5
+      - cryptography.hazmat.primitives.ciphers.algorithms.IDEA
+      - cryptography.hazmat.primitives.ciphers.algorithms.SEED
+      - cryptography.hazmat.primitives.ciphers.algorithms.TripleDES
+  - id: crypto.ecb-mode
+    category: crypto
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-327
+    message: "ECB mode reveals patterns in encrypted data."
+    fix: "Use an authenticated mode such as GCM."
+    references:
+      - Crypto.Cipher.AES.MODE_ECB
+      - Cryptodome.Cipher.AES.MODE_ECB
+      - cryptography.hazmat.primitives.ciphers.modes.ECB
+  - id: crypto.short-key
+    category: crypto
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-326
+    message: "A {detail}-bit key is too short."
+    fix: "Use at least 2048 bits, and preferably 3072, for RSA and DSA."
+  - id: crypto.weak-curve
+    category: crypto
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-326
+    message: "{detail} is a weak elliptic curve."
+    fix: "Use SECP256R1 or stronger, or Ed25519."
+    references:
+      - cryptography.hazmat.primitives.asymmetric.ec.SECP192R1
+      - cryptography.hazmat.primitives.asymmetric.ec.SECT163K1
+      - cryptography.hazmat.primitives.asymmetric.ec.SECT163R2
+  - id: crypto.timing-compare
+    category: timing-attack
+    severity: MEDIUM
+    confidence: MEDIUM
+    cwe: CWE-208
+    message: "Comparing a signature with == leaks timing information."
+    fix: "Use hmac.compare_digest()."
+
+  # Connections and tokens
+  - id: tls.verification-disabled
+    category: configuration
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-295
+    message: "TLS certificate checks are turned off."
+    fix: "Keep verification on. For a private authority, pass its certificate bundle instead."
+    references:
+      - ssl._create_unverified_context
+      - ssl.CERT_NONE
+  - id: tls.old-protocol
+    category: crypto
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-327
+    message: "{detail} allows an outdated TLS version."
+    fix: "Use ssl.create_default_context()."
+    references:
+      - ssl.PROTOCOL_SSLv2
+      - ssl.PROTOCOL_SSLv3
+      - ssl.PROTOCOL_TLSv1
+      - ssl.PROTOCOL_TLSv1_1
+  - id: ssh.host-key-ignored
+    category: configuration
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-295
+    message: "{detail} accepts unknown SSH host keys."
+    fix: "Load known host keys and use RejectPolicy."
+    references:
+      - paramiko.AutoAddPolicy
+      - paramiko.WarningPolicy
+      - paramiko.client.AutoAddPolicy
+      - paramiko.client.WarningPolicy
+  - id: jwt.verification-disabled
+    category: auth
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-347
+    message: "The JWT signature is not checked."
+    fix: "Verify the signature and pass the expected algorithms."
+  - id: net.clear-text-protocol
+    category: configuration
+    severity: MEDIUM
+    confidence: LOW
+    cwe: CWE-319
+    message: "{detail} sends data, including passwords, without encryption."
+    fix: "Use SSH, SFTP, or FTP_TLS."
+    calls:
+      - ftplib.FTP
+      - telnetlib.Telnet
+
+  # Settings
+  - id: config.debug-enabled
+    category: configuration
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-489
+    message: "Debug mode is on, which can expose code and secrets."
+    fix: "Turn debug mode off by default, and enable it from the environment."
+  - id: config.allowed-hosts
+    category: configuration
+    severity: MEDIUM
+    confidence: MEDIUM
+    cwe: CWE-644
+    message: "ALLOWED_HOSTS accepts any host name."
+    fix: "List the host names that this site uses."
+  - id: config.csrf-disabled
+    category: configuration
+    severity: HIGH
+    confidence: MEDIUM
+    cwe: CWE-352
+    message: "CSRF protection is turned off."
+    fix: "Keep CSRF protection on, and exempt only the views that need it."
+  - id: config.insecure-cookie
+    category: configuration
+    severity: MEDIUM
+    confidence: MEDIUM
+    cwe: CWE-614
+    message: "{detail} can be sent over an unencrypted connection."
+    fix: "Set secure=True, and httponly=True if scripts do not need the cookie."
+  - id: config.cors-any-origin
+    category: configuration
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-942
+    message: "Any website can make requests with a visitor's credentials."
+    fix: "List the origins that need access."
+  - id: config.bind-all-interfaces
+    category: configuration
+    severity: LOW
+    confidence: LOW
+    cwe: CWE-605
+    message: "The service listens on every network interface."
+    fix: "Listen on 127.0.0.1 unless the service must be reachable from outside."
+  - id: config.world-writable
+    category: configuration
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-732
+    message: "Any user on this machine can change the file (mode {detail})."
+    fix: "Use a mode such as 0o600 or 0o644."
+  - id: config.insecure-temp-file
+    category: configuration
+    severity: MEDIUM
+    confidence: HIGH
+    cwe: CWE-377
+    message: "{detail} only returns a name, so another program can create the file first."
+    fix: "Use tempfile.NamedTemporaryFile or tempfile.mkstemp."
+    calls:
+      - os.tempnam
+      - os.tmpnam
+      - tempfile.mktemp
+  - id: config.autoescape-disabled
+    category: xss
+    severity: HIGH
+    confidence: MEDIUM
+    cwe: CWE-79
+    message: "Jinja2 does not escape values in this environment."
+    fix: "Pass autoescape=select_autoescape()."
+  - id: config.xml-external-entities
+    category: configuration
+    severity: HIGH
+    confidence: HIGH
+    cwe: CWE-611
+    message: "The XML parser loads external entities."
+    fix: "Keep external entities off, or use defusedxml."
+  - id: config.archive-extraction
+    category: path-traversal
+    severity: MEDIUM
+    confidence: MEDIUM
+    cwe: CWE-22
+    message: "Extracting this archive can write files outside the target folder."
+    fix: "Pass filter='data' to extractall()."

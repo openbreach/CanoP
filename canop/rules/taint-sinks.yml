@@ -117,3 +117,15 @@ sinks:
   - {id: py.jsonpickle, name: jsonpickle.decode, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [jsonpickle]}
   - {id: flask.redirect, name: flask.redirect, arg: 0, kind: redirect, severity: MEDIUM, cwe: CWE-601, requires_import: [flask]}
   - {id: django.redirect, name: django.shortcuts.redirect, arg: 0, kind: redirect, severity: MEDIUM, cwe: CWE-601, requires_import: [django.shortcuts]}
+  - {id: lxml.xpath, name: "*.xpath", arg: 0, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [lxml]}
+  - {id: lxml.xpath.compile, name: lxml.etree.XPath, arg: 0, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [lxml]}
+  - {id: lxml.etxpath.compile, name: lxml.etree.ETXPath, arg: 0, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [lxml]}
+  - {id: elementpath.select, name: elementpath.select, arg: 1, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [elementpath]}
+  - {id: elementpath.iter_select, name: elementpath.iter_select, arg: 1, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [elementpath]}
+  - {id: ldap3.search, name: "*.search", arg: 1, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap3], condition: object_method, keyword: search_filter}
+  - {id: ldap.search_s, name: "*.search_s", arg: 2, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap], keyword: filterstr}
+  - {id: ldap.search_ext, name: "*.search_ext", arg: 2, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap], keyword: filterstr}
+  - {id: ldap.search_ext_s, name: "*.search_ext_s", arg: 2, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap], keyword: filterstr}
+  - {id: jinja2.template, name: jinja2.Template, arg: 0, kind: template, severity: CRITICAL, cwe: CWE-1336, requires_import: [jinja2]}
+  - {id: jinja2.from_string, name: "*.from_string", arg: 0, kind: template, severity: CRITICAL, cwe: CWE-1336, requires_import: [jinja2]}
+  - {id: mako.template, name: mako.template.Template, arg: 0, kind: template, severity: CRITICAL, cwe: CWE-1336, requires_import: [mako.template]}
