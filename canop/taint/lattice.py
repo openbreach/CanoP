@@ -37,6 +37,7 @@ NO_PARENT = "path:no-parent"
 RELATIVE = "path:relative"
 RESOLVED = "path:resolved"
 PATH_OBJECT = "path:object"
+SQL_VALUE = "sql:value"  # Placed where a statement expects a value, not a name.
 OPAQUE = "xss:opaque"  # Returned by a call that may escape or wrap the value.
 NOT_TEXT = "xss:not-text"  # Held in a container, so not sent as HTML.
 Env = Dict[str, Taint]

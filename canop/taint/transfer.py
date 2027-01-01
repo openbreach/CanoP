@@ -24,6 +24,7 @@ from .lattice import (
     PATH_OBJECT,
     RELATIVE,
     RESOLVED,
+    SQL_VALUE,
     Env,
     Hop,
     Item,
@@ -50,7 +51,7 @@ _MUTATING_METHODS = _CONTAINER_ONLY_METHODS | frozenset(
     {"add", "push", "put", "put_nowait", "update", "write", "writelines"}
 )
 _DATABASE_RECEIVER_WORDS = frozenset(
-    {"cur", "cursor", "cnx", "conn", "connection", "database", "db", "session"}
+    {"cur", "cursor", "cnx", "conn", "connection", "database", "db", "objects", "session"}
 )
 _NAME_WORD = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
 _SQL_STATEMENT = re.compile(
@@ -60,6 +61,20 @@ _SQL_STATEMENT = re.compile(
 )
 # SQLAlchemy methods that send their arguments as bound parameters.
 _SQL_BINDING_METHODS = frozenset({"filter_by", "ilike", "in_", "like", "not_in", "notin_"})
+# Text before an inserted value, as in ``name = '`` or ``id = ``.
+_SQL_VALUE_POSITION = re.compile(r"(?:(?:[=<>]|\blike)\s*[\"']?%?|'%?)$", re.IGNORECASE)
+_PLACEHOLDERS = {
+    "%": re.compile(r"%(?:\(\w+\))?[sr]"),
+    "{": re.compile(r"\{[^{}]*\}"),
+}
+# Imported helpers that say they escape SQL, such as ``quote_identifier``.
+_SQL_ESCAPE_NAME = re.compile(
+    r"(?:escape|quote|sanitize)_?(?:\w*_)?(?:sql|sqlite|mysql|postgres|ident|identifier|name"
+    r"|table|column|literal)(?:_|$)|^(?:sql|sqlite|mysql)_?(?:escape|quote)",
+    re.IGNORECASE,
+)
+_SQL_COMPOSERS = frozenset({"psycopg.sql", "psycopg2.sql"})
+_SAFE_YAML_LOADERS = frozenset({"BaseLoader", "CBaseLoader", "CSafeLoader", "SafeLoader"})
 _PATH_CONSTRUCTORS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath"})
 _PATH_RESOLVERS = frozenset({"os.path.abspath", "os.path.normpath", "os.path.realpath"})
 # Calls that return their input as text without escaping it.
@@ -442,19 +457,28 @@ def _facts_after(prefix: str, seen: str) -> Set[str]:
     return facts
 
 
+def _is_sql_value(before: str, after: str) -> bool:
+    # ``= {table}.id`` names a column instead.
+    return bool(_SQL_VALUE_POSITION.search(before)) and after[:1] not in {".", "("}
+
+
 def _build_text(parts: Sequence[ast.AST], env: Env, ctx: TransferContext, node: ast.AST) -> Taint:
     """Join string parts, keeping track of what the text before each one fixes."""
     strings = _known_strings(ctx)
     result = CLEAN
     seen = ""
+    before = ""
     fixed = False
     for index, part in enumerate(parts):
         taint = eval_expr(part, env, ctx)
         if taint and (fixed or seen):
             prefix, _ = _leading_text(parts[:index], strings)
             taint = neutralize(taint, _facts_after(prefix, seen))
+        if taint and _is_sql_value(before, _leading_text(parts[index + 1 :], strings)[0]):
+            taint = neutralize(taint, SQL_VALUE)
         result = join(result, taint)
         text, complete = _leading_text([part], strings)
+        before = before + text if complete else ""
         if complete:
             seen += text
         elif not taint:
@@ -465,7 +489,10 @@ def _build_text(parts: Sequence[ast.AST], env: Env, ctx: TransferContext, node: 
 def _format_text(template: ast.AST, values: Taint, mark: str, ctx: TransferContext) -> Taint:
     """Apply what a template's leading text fixes to the values inserted in it."""
     values = without_facts(values, {NOT_TEXT})
-    text, _ = _leading_text(_text_parts(template), _known_strings(ctx))
+    text, complete = _leading_text(_text_parts(template), _known_strings(ctx))
+    pieces = _PLACEHOLDERS[mark].split(text)
+    if complete and len(pieces) > 1 and all(map(_is_sql_value, pieces, pieces[1:])):
+        values = neutralize(values, SQL_VALUE)
     prefix = text.partition(mark)[0]
     return neutralize(values, _facts_after(prefix, prefix)) if prefix else values
 
@@ -916,6 +943,9 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
 
 def _call_facts(result: Taint, canonical: str, method: Optional[str]) -> Taint:
     """Record what a library call says about the value it returns."""
+    name = canonical.rpartition(".")[2] or method or ""
+    if _SQL_ESCAPE_NAME.search(name) or canonical.rpartition(".")[0] in _SQL_COMPOSERS:
+        result = neutralize(result, "sql")
     if canonical in _PATH_CONSTRUCTORS:
         return neutralize(result, {PATH_OBJECT, OPAQUE})
     if canonical in _PATH_RESOLVERS or (method == "resolve" and _has_fact(result, PATH_OBJECT)):
@@ -1340,18 +1370,22 @@ def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> 
         )
         return shell or not call.args or not isinstance(call.args[0], (ast.List, ast.Tuple))
     if spec.condition == "unsafe_loader":
-        for keyword in call.keywords:
-            if keyword.arg != "Loader":
-                continue
-            loader_name = _node_name(keyword.value)
-            if loader_name:
-                canonical = ctx.resolve(loader_name)
-                if canonical.rsplit(".", 1)[-1] in {
-                    "SafeLoader",
-                    "CSafeLoader",
-                }:
-                    return False
-        return True
+        loaders = [keyword.value for keyword in call.keywords if keyword.arg == "Loader"]
+        return not any(
+            ctx.resolve(name).rpartition(".")[2] in _SAFE_YAML_LOADERS
+            for name in map(_node_name, [*call.args[1:2], *loaders])
+            if name
+        )
+    if spec.condition in {"allow_pickle", "full_load"}:
+        # NumPy loads plain arrays by default, and PyTorch can be limited to weights.
+        option = "allow_pickle" if spec.condition == "allow_pickle" else "weights_only"
+        enabled = any(
+            keyword.arg == option
+            and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value is True
+            for keyword in call.keywords
+        )
+        return enabled == (spec.condition == "allow_pickle")
     return True
 
 

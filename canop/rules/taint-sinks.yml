@@ -9,8 +9,16 @@ sinks:
   - {id: py.subprocess.check_call, name: "*.check_call", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
   - {id: py.subprocess.check_output, name: "*.check_output", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
   - {id: py.subprocess.popen, name: "*.Popen", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
-  - {id: py.sql.execute, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg2, pymysql, MySQLdb, sqlalchemy, django.db]}
-  - {id: py.sql.executemany, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg2, pymysql, MySQLdb, sqlalchemy, django.db]}
+  - {id: py.sql.execute, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg, psycopg2, pymysql, MySQLdb, mysql.connector, mariadb, pyodbc, pymssql, oracledb, cx_Oracle, duckdb, aiosqlite, aiomysql, asyncpg, sqlalchemy, flask_sqlalchemy, django.db]}
+  - {id: py.sql.executemany, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg, psycopg2, pymysql, MySQLdb, mysql.connector, mariadb, pyodbc, pymssql, oracledb, cx_Oracle, duckdb, aiosqlite, aiomysql, asyncpg, sqlalchemy, flask_sqlalchemy, django.db]}
+  - {id: py.sql.executescript, name: "*.executescript", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, aiosqlite]}
+  - {id: py.asyncpg.fetch, name: "*.fetch", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [asyncpg]}
+  - {id: py.asyncpg.fetchrow, name: "*.fetchrow", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [asyncpg]}
+  - {id: py.asyncpg.fetchval, name: "*.fetchval", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [asyncpg]}
+  - {id: py.pandas.read_sql, name: pandas.read_sql, arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [pandas], keyword: sql}
+  - {id: py.pandas.read_sql_query, name: pandas.read_sql_query, arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [pandas], keyword: sql}
+  - {id: django.raw_sql, name: django.db.models.expressions.RawSQL, arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [django.db.models.expressions], keyword: sql}
+  - {id: django.raw, name: "*.raw", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
   # Used when the file imports no known database library, e.g. a cursor passed in from another module.
   - {id: py.sql.execute.inferred, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
   - {id: py.sql.executemany.inferred, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
@@ -87,6 +95,23 @@ sinks:
   - {id: markupsafe.markup, name: markupsafe.Markup, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [markupsafe]}
   - {id: django.mark_safe, name: django.utils.safestring.mark_safe, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [django.utils.safestring]}
   - {id: py.pickle, name: pickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
+  - {id: py.pickle.load, name: pickle.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
+  - {id: py.pickle.unpickler, name: pickle.Unpickler, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
+  - {id: py.c_pickle, name: _pickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [_pickle]}
+  - {id: py.c_pickle.load, name: _pickle.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [_pickle]}
+  - {id: py.cloudpickle, name: cloudpickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [cloudpickle]}
+  - {id: py.cloudpickle.load, name: cloudpickle.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [cloudpickle]}
+  - {id: py.dill, name: dill.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [dill]}
+  - {id: py.dill.load, name: dill.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [dill]}
+  - {id: py.joblib.load, name: joblib.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [joblib]}
+  - {id: py.pandas.read_pickle, name: pandas.read_pickle, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pandas]}
+  - {id: py.numpy.load, name: numpy.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [numpy], condition: allow_pickle}
+  - {id: py.torch.load, name: torch.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [torch], condition: full_load}
+  - {id: py.marshal.load, name: marshal.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [marshal]}
+  - {id: py.jsonpickle.loads, name: jsonpickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [jsonpickle]}
+  - {id: py.yaml.load_all, name: yaml.load_all, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml], condition: unsafe_loader}
+  - {id: py.yaml.unsafe_load, name: yaml.unsafe_load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml]}
+  - {id: py.yaml.unsafe_load_all, name: yaml.unsafe_load_all, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml]}
   - {id: py.marshal, name: marshal.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [marshal]}
   - {id: py.yaml.load, name: yaml.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml], condition: unsafe_loader}
   - {id: py.jsonpickle, name: jsonpickle.decode, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [jsonpickle]}

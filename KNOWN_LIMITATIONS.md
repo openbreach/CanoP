@@ -15,7 +15,8 @@ CanoP scans Python files only. See the language table in the [README](README.md#
 
 ## Sources and sinks
 
-- **Parameters:** ordinary function parameters are treated as safe. Parameters of recognized framework handlers, such as FastAPI routes, are treated as untrusted.
+- **Parameters:** ordinary function parameters are treated as safe, with one exception: a parameter inserted into an SQL statement as a value is reported, unless it is annotated as a non-text type or the function is called in the same file. Parameters of recognized framework handlers, such as FastAPI routes, are treated as untrusted. `--taint-mode deep` also reports parameters that reach code execution or deserialization calls.
+- **SQL escaping helpers:** functions whose names say they escape SQL, such as `quote_identifier`, are trusted when they come from another file.
 - **Modeled calls only:** only the sources, sinks, and sanitizers in `canop/rules/taint-*.yml` are recognized.
 - **Lower-confidence sources:** environment variables and HTTP responses are only treated as untrusted with `--taint-mode deep`.
 

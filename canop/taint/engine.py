@@ -6,15 +6,16 @@ import os
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from ..ignore import _is_ignored, _load_ignore_patterns
 from .cfg import CFGBuilder, Edge
 from .guards import refine_edge
+from .lattice import SQL_VALUE, Item, Origin
 from .python_models import ImportMap, detect_framework_handler, is_flask_view
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
-from .summaries import Scope, build_function_summaries
+from .summaries import Scope, SummaryIndex, build_function_summaries
 from .trace import TraceStep, build_trace
 from .transfer import RawFinding, TransferContext, _chained_name, collect_findings, transfer_node
 
@@ -45,6 +46,7 @@ _LEGACY_RULE_IDS = {
     "cursor.execute": "CANOP-TAINT-SQL-INJECTION",
     "connection.execute": "CANOP-TAINT-SQL-INJECTION",
 }
+_TEXT_ANNOTATIONS = {"Any", "AnyStr", "str"}
 _PATH_PROBES = {
     "py.os.path.exists",
     "py.os.path.isfile",
@@ -97,6 +99,19 @@ def _without_repeats(findings: List[dict]) -> List[dict]:
         )
         and not (item["rule_id"] in _PATH_PROBES and item["source"]["line"] in used_paths)
     ]
+
+
+def _may_be_text(annotation: Optional[ast.expr]) -> bool:
+    """Return whether a parameter can hold text, given its annotation."""
+    if annotation is None:
+        return True
+    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+        return any(name in annotation.value for name in _TEXT_ANNOTATIONS)
+    return any(
+        (isinstance(node, ast.Name) and node.id in _TEXT_ANNOTATIONS)
+        or (isinstance(node, ast.Attribute) and node.attr in _TEXT_ANNOTATIONS)
+        for node in ast.walk(annotation)
+    )
 
 
 class _MessageCollector(logging.Handler):
@@ -223,13 +238,71 @@ class TaintEngine:
             import_map=ImportMap.build(tree),
             taint_mode=self.taint_mode,
         )
-        return _without_repeats(
-            [
-                finding
-                for scope in summaries.scopes()
-                for finding in self._analyze_scope(scope, tree, rel_path, lines)
-            ]
+        findings = [
+            finding
+            for scope in summaries.scopes()
+            for finding in self._analyze_scope(scope, tree, rel_path, lines)
+        ]
+        reported = {(finding["cwe"], finding["sink"]["line"]) for finding in findings}
+        findings.extend(
+            finding
+            for finding in self._parameter_findings(summaries, rel_path, lines)
+            if (finding["cwe"], finding["sink"]["line"]) not in reported
         )
+        return _without_repeats(findings)
+
+    def _parameter_findings(
+        self, summaries: SummaryIndex, rel_path: str, lines: List[str]
+    ) -> List[dict]:
+        """Report helpers that are unsafe for any caller who passes untrusted text."""
+        context = summaries.base_context
+        specs = {spec.id: spec for spec in context.specs.sinks}
+        findings: Dict[Tuple[str, int, int], dict] = {}
+        for name, function in summaries.functions.items():
+            summary = summaries.summaries.get(name)
+            if summary is None or summaries.resolver.callers.get(name):
+                # Callers in this file show what is really passed.
+                continue
+            arguments = function.node.args
+            annotations = {
+                argument.arg: argument.annotation
+                for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs)
+            }
+            for index, hits in summary.param_to_sink.items():
+                parameter = summary.params[index] if index < len(summary.params) else ""
+                if not parameter or not _may_be_text(annotations.get(parameter)):
+                    continue
+                for hit in hits:
+                    misplaced = hit.kind == "sql" and SQL_VALUE in hit.neutralized_so_far
+                    audited = self.taint_mode == "deep" and hit.kind in {"code", "deser"}
+                    if not (misplaced or audited) or any(
+                        hop.note.startswith("summary") for hop in hit.path
+                    ):
+                        continue
+                    node = ast.Call(ast.Name(hit.name, ast.Load()), [], [])
+                    node.lineno, node.col_offset = hit.line, hit.col
+                    origin = Origin("PARAMETER", "param", function.node.lineno, 0)
+                    item = Item("PARAMETER", origin, hit.neutralized_so_far, hit.path)
+                    raw = RawFinding(
+                        hit.rule_id,
+                        specs[hit.rule_id],
+                        node,
+                        (item,),
+                        hit.path,
+                        trace_sink_name=hit.name,
+                    )
+                    finding = self._finding(raw, context, rel_path, lines)
+                    if misplaced:
+                        finding["message"] = (
+                            f"Parameter '{parameter}' is inserted into an SQL statement as text."
+                        )
+                    else:
+                        finding["confidence"] = "LOW"
+                        finding["message"] = (
+                            f"Parameter '{parameter}' reaches a dangerous {hit.kind} sink."
+                        )
+                    findings.setdefault((hit.rule_id, hit.line, hit.col), finding)
+        return list(findings.values())
 
     def _analyze_scope(
         self,
