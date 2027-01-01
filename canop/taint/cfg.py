@@ -13,6 +13,8 @@ class Node:
     kind: str
     ast: ast.AST
     line: int
+    # An ``ast.expr``; the field above hides the module name in this class.
+    subject: Optional[object] = None  # Matched value, for ``case`` nodes.
 
 
 @dataclass
@@ -136,13 +138,15 @@ class CFGBuilder:
         self.blocks[block_id] = Block(block_id)
         return block_id
 
-    def _add_node(self, block_id: int, kind: str, node: ast.AST) -> None:
+    def _add_node(
+        self, block_id: int, kind: str, node: ast.AST, subject: Optional[ast.expr] = None
+    ) -> None:
         self._check_budget()
         line = getattr(node, "lineno", None)
         if line is None:
             location = getattr(node, "context_expr", None) or getattr(node, "pattern", None)
             line = getattr(location, "lineno", 0)
-        self.blocks[block_id].nodes.append(Node(kind, node, line))
+        self.blocks[block_id].nodes.append(Node(kind, node, line, subject))
 
     def _add_edge(
         self,
@@ -386,12 +390,13 @@ class CFGBuilder:
         case_entries = [self._new_block() for _ in cases]
         body_entries = [self._new_block() for _ in cases]
         after = self._new_block()
+        self._add_node(current, "subject", statement.subject)
         self._add_edge(current, case_entries[0], "fall")
 
         for index, (case, case_entry, body_entry) in enumerate(
             zip(cases, case_entries, body_entries)
         ):
-            self._add_node(case_entry, "branch", case)
+            self._add_node(case_entry, "branch", case, statement.subject)
             self._add_edge(case_entry, body_entry, "true")
             next_case = case_entries[index + 1] if index + 1 < len(case_entries) else after
             self._add_edge(case_entry, next_case, "false")

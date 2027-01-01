@@ -9,6 +9,8 @@ All notable changes to CanoP are documented here.
 - Made the v2 taint engine the default. The older engine remains available with `--taint-engine legacy`.
 - The v2 engine now reports SQL injection in files that do not import a database library, at medium confidence, and through chained calls such as `get_cursor().execute(...)`.
 - The v2 engine no longer reports values that SQLAlchemy binds as parameters, such as `filter_by(name=value)`.
+- The v2 engine now follows data through classes and `self` fields, inheritance, module globals, closures, lambdas, callbacks, generators, `match` captures, function-local imports, and containers changed in place, all within one file.
+- The v2 engine now respects validation done inside helper functions, and no longer checks loop bodies against values from before the loop.
 - CanoP now scans Python files only, and warns instead of reporting success when no Python files or checks were run.
 
 ## 0.3.5 - 2026-11-23

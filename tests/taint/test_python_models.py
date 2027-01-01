@@ -73,7 +73,8 @@ class PythonModelsTests(unittest.TestCase):
             "    values = [item for item in [input()] if (saved := item)]\n"
             "    eval(saved)\n"
         )
-        self.assertEqual(self.analyze(source), [])
+        # PEP 572 binds the name in the containing function.
+        self.assertEqual([item["line"] for item in self.analyze(source)], [3])
 
     def test_context_manager_models_open_and_tainted_context(self):
         open_source = "def f():\n    with open(input()) as handle:\n        eval(handle.read())\n"

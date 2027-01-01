@@ -55,7 +55,7 @@ Use `canop --help` or `canop scan --help` for all options.
 
 CanoP analyzes Python only. Its v2 taint engine runs by default and reports SQL, command, and code injection, path traversal, SSRF, XSS, unsafe deserialization, and open redirects.
 
-It tracks explicit flows within a function, with in-file function summaries for helper calls. It does not track implicit flows or data across files. It reports only modeled sources and sinks, and does not check for hardcoded secrets, weak cryptography, or insecure configuration, so **no findings does not mean the code is secure**.
+It tracks explicit flows within a single file, including through helper functions, classes and `self` fields, module globals, closures, lambdas, and common callbacks such as `Thread(target=...)`. It does not track implicit flows, data across files, or arguments captured by a closure that is returned and called later. It reports only modeled sources and sinks, and does not check for hardcoded secrets, weak cryptography, or insecure configuration, so **no findings does not mean the code is secure**.
 
 Taint mode is controlled by `--taint-mode`: `balanced` is the default, `deep` includes lower-confidence sources, and `fast` disables taint analysis, which currently means no checks run.
 
