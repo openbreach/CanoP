@@ -26,4 +26,5 @@
 
 - [ ] The change is focused and documented where needed.
 - [ ] No secrets or private data are included.
+- [ ] My commits are signed off (`git commit -s`).
 - [ ] I have added or updated a regression test when behavior changed.

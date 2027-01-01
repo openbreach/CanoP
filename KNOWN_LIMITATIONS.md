@@ -1,0 +1,39 @@
+# Known Limitations
+
+What CanoP does not catch today. No findings does not mean the code is secure.
+
+## Languages
+
+CanoP scans Python files only. See the language table in the [README](README.md#language-support).
+
+## Calls and files
+
+- **Other files:** calls into functions defined in another file are not followed into that file. If `helper.run(x)` passes `x` to `os.system`, a caller in a different file is not reported.
+- **Same file:** calls to functions and methods defined in the same file are followed.
+- **Returned closures:** arguments captured by a closure that is returned and called later are not tracked.
+- **Unknown library calls:** the result is assumed to still be untrusted if an argument was. This can cause false positives when a library cleans the data in a way CanoP does not know about.
+
+## Sources and sinks
+
+- **Parameters:** ordinary function parameters are treated as safe. Parameters of recognized framework handlers, such as FastAPI routes, are treated as untrusted.
+- **Modeled calls only:** only the sources, sinks, and sanitizers in `canop/rules/taint-*.yml` are recognized.
+- **Lower-confidence sources:** environment variables and HTTP responses are only treated as untrusted with `--taint-mode deep`.
+
+## Data flow
+
+- **Implicit flows:** choosing between fixed values based on untrusted input is not reported.
+
+## Not checked
+
+Hardcoded secrets, weak cryptography, insecure configuration, and vulnerable dependencies.
+
+## Skipped code
+
+- Files that cannot be parsed are skipped with a warning.
+- Very large or complex functions can exceed the analysis time or size limit.
+
+## Measurement
+
+The benchmark is a small hand-written suite. Detection quality on real projects has not been measured yet.
+
+Found something missing here? Please open an issue.

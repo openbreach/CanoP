@@ -2,13 +2,13 @@
 
 ## Supported Versions
 
-Currently, the `main` branch of CanoP is actively supported with security updates. 
+Security fixes go into the `main` branch and the latest release on PyPI. Older releases are not patched.
 
 ## Reporting a Vulnerability
 
 **Please do not report security vulnerabilities through public GitHub issues.**
 
-If you discover a vulnerability in the CanoP CLI that could compromise user data, please report it via email directly to the maintainers (or through GitHub Security Advisories if enabled on this repo).
+If you discover a vulnerability in the CanoP CLI that could compromise user data, please email canop.security@gmail.com.
 
 Please include:
 *   The type of vulnerability (e.g., path traversal, arbitrary code execution in the CLI).

@@ -11,9 +11,11 @@
 [![PyPI version](https://badge.fury.io/py/canop.svg)](https://pypi.org/project/canop/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+[![Code style: Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-CanoP is a local security scanner for AI-generated Python code. It uses its own taint analysis engine to follow untrusted input to dangerous calls. It reports findings with remediation guidance, exports JSON and SARIF, and supports CI gates by severity or security score.
+**A local security scanner that finds injection flaws in AI-generated Python code.**
+
+CanoP uses its own taint analysis engine to follow untrusted input to dangerous calls. It reports findings with remediation guidance, exports JSON and SARIF, and supports CI gates by severity or security score.
 
 <p align="center">
   <img src="docs/assets/cli-scan.gif" alt="CanoP scanning a project" width="850">
@@ -51,11 +53,22 @@ canop scan . --changed
 
 Use `canop --help` or `canop scan --help` for all options.
 
+## Language Support
+
+<!-- languages:start -->
+| Language | Status | Analysis | Frameworks |
+| --- | --- | --- | --- |
+| Python | Experimental | Taint analysis within a single file | Flask, Django, FastAPI |
+| Other languages | Not supported | None | None |
+<!-- languages:end -->
+
+Experimental means it is ready to try, but not yet measured on real projects.
+
 ## Python Taint Analysis
 
-CanoP analyzes Python only. Its v2 taint engine runs by default and reports SQL, command, and code injection, path traversal, SSRF, XSS, unsafe deserialization, and open redirects.
+The v2 taint engine runs by default and reports SQL, command, and code injection, path traversal, SSRF, XSS, unsafe deserialization, and open redirects.
 
-It tracks explicit flows within a single file, including through helper functions, classes and `self` fields, module globals, closures, lambdas, and common callbacks such as `Thread(target=...)`. It does not track implicit flows, data across files, or arguments captured by a closure that is returned and called later. It reports only modeled sources and sinks, and does not check for hardcoded secrets, weak cryptography, or insecure configuration, so **no findings does not mean the code is secure**.
+It tracks explicit flows within a single file, including through helper functions, classes and `self` fields, module globals, closures, lambdas, and common callbacks such as `Thread(target=...)`. It does not track implicit flows, data across files, or arguments captured by a closure that is returned and called later. It reports only modeled sources and sinks, and does not check for hardcoded secrets, weak cryptography, or insecure configuration, so **no findings does not mean the code is secure**. See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for details.
 
 Taint mode is controlled by `--taint-mode`: `balanced` is the default, `deep` includes lower-confidence sources, and `fast` disables taint analysis, which currently means no checks run.
 
@@ -106,10 +119,11 @@ cd canop
 pip install -e .
 python -m unittest discover -s tests -v
 python tools/check_boundaries.py
+python tools/language_matrix.py
 ```
 
 Taint sources, sinks, and sanitizers live in `canop/rules/taint-*.yml`; see [`CONTRIBUTING.md`](CONTRIBUTING.md) to add or update them.
-The boundary check keeps `canop/taint` independent of Rich and CanoP CLI, scanner, and UI modules.
+The boundary check keeps `canop/taint` independent of Rich and CanoP CLI, scanner, and UI modules, and makes sure the package only imports its declared dependencies. The language table is generated from `LANGUAGES.yml`.
 
 ## Support
 
@@ -118,3 +132,5 @@ For bugs and feature requests, open a GitHub issue or email canop.security@gmail
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+
+The license covers the code, not the CanoP name or logo. Please do not use them in a way that suggests your project is made or endorsed by CanoP.
