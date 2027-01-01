@@ -17,7 +17,7 @@ class ImportMap:
     def build(cls, module_ast: ast.Module) -> "ImportMap":
         aliases: Dict[str, str] = {}
         imports: Set[str] = set()
-        for statement in module_ast.body:
+        for statement in _import_statements(module_ast):
             if isinstance(statement, ast.Import):
                 for item in statement.names:
                     imports.add(item.name)
@@ -44,6 +44,29 @@ class ImportMap:
             return dotted
         canonical = self.aliases[root]
         return canonical + (separator + suffix if separator else "")
+
+
+def _import_statements(scope: ast.AST) -> List[ast.AST]:
+    """Return a scope's imports, including those inside ``try`` and ``if`` blocks."""
+    found: List[ast.AST] = []
+    stack = list(reversed(list(ast.iter_child_nodes(scope))))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            found.append(node)
+        elif isinstance(node, ast.stmt) and not isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        ):
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+        elif isinstance(node, (ast.ExceptHandler, ast.match_case)):
+            stack.extend(reversed(node.body))
+    return found
+
+
+def local_imports(scope: ast.AST) -> ImportMap:
+    """Return the imports made directly inside a function."""
+    imports = _import_statements(scope)
+    return ImportMap.build(ast.Module(body=imports, type_ignores=[]))  # type: ignore[arg-type]
 
 
 _ROUTE_SUFFIXES = (

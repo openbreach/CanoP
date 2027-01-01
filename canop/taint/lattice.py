@@ -45,9 +45,13 @@ def neutralize(t: Taint, kinds: Union[AbstractSet[str], str]) -> Taint:
         normalized = frozenset({kinds})
     else:
         normalized = frozenset(kinds)
+    if not t or not normalized:
+        return t
 
     return frozenset(
-        Item(
+        item
+        if normalized <= item.neutralized
+        else Item(
             item.label,
             item.origin,
             item.neutralized | normalized,

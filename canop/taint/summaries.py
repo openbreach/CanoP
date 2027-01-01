@@ -4,28 +4,43 @@ import ast
 import json
 import logging
 import time
-from dataclasses import dataclass
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple, Union
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
-from .cfg import CFGBuilder
-from .lattice import CLEAN, Hop, Item, Origin, Taint, is_hit, join, neutralize
+from .calls import (
+    REFERENCE_PREFIX,
+    CallResolver,
+    concrete,
+    is_symbolic,
+    make_reference,
+    split_mutation,
+    strip_receiver,
+    substitute,
+)
+from .cfg import CFG, CFGBuilder, Edge
+from .guards import refine_edge
+from .lattice import CLEAN, Env, Hop, Item, Origin, Taint, is_hit, join, join_env, neutralize
 from .python_models import ImportMap, init_handler_env
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
+from .symbols import Function, FunctionNode, SymbolTable, annotated_classes, class_body
 from .transfer import (
+    MUTATION_PREFIX,
     TransferContext,
-    _node_name,
+    _path_root,
+    _read_path,
     _selected_arguments,
-    _walk_calls,
     eval_expr,
-    map_summary_arguments,
     match_call_sink,
     transfer_node,
+    walk_calls,
 )
 
 logger = logging.getLogger("canop.taint.summaries")
-_MAX_SCC_ROUNDS = 5
+_MAX_UPDATES = 12
 _MAX_SUMMARY_HOPS = 3
+_MAX_FUNCTION_SECONDS = 2.0
 
 
 @dataclass(frozen=True)
@@ -51,6 +66,11 @@ class FuncSummary:
     varargs_index: Optional[int] = None
     kwargs_index: Optional[int] = None
     conservative: bool = False
+    # Inputs read from the receiver or an enclosing function, numbered after params.
+    slots: List[str] = field(default_factory=list)
+    # Taint written outside the function, expressed in terms of its inputs.
+    effects: Dict[str, Taint] = field(default_factory=dict)
+    return_references: Taint = CLEAN
 
     def to_json(self) -> str:
         payload = {
@@ -71,6 +91,14 @@ class FuncSummary:
                 str(index): [_sink_hit_to_dict(hit) for hit in sorted(hits, key=_sink_hit_key)]
                 for index, hits in sorted(self.param_to_sink.items())
             },
+            "slots": list(self.slots),
+            "effects": {
+                name: [_item_to_dict(item) for item in sorted(taint, key=_item_key)]
+                for name, taint in sorted(self.effects.items())
+            },
+            "return_references": [
+                _item_to_dict(item) for item in sorted(self.return_references, key=_item_key)
+            ],
         }
         return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
@@ -100,6 +128,14 @@ class FuncSummary:
                 varargs_index=payload.get("varargs_index"),
                 kwargs_index=payload.get("kwargs_index"),
                 conservative=payload.get("conservative", False),
+                slots=list(payload.get("slots", [])),
+                effects={
+                    name: frozenset(_item_from_dict(item) for item in items)
+                    for name, items in payload.get("effects", {}).items()
+                },
+                return_references=frozenset(
+                    _item_from_dict(item) for item in payload.get("return_references", [])
+                ),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"invalid function summary JSON: {exc}") from exc
@@ -203,59 +239,433 @@ def _sink_hit_key(hit: SinkHit) -> tuple:
     )
 
 
-@dataclass(frozen=True)
-class _Function:
-    node: Union[ast.FunctionDef, ast.AsyncFunctionDef]
-    qualname: str
-    class_qualname: str
+@dataclass
+class Scope:
+    """A unit of code the engine reports findings for."""
+
+    body: Union[FunctionNode, List[ast.stmt]]
+    context: TransferContext
+    initial_env: Env
+    line: int
+
+
+@dataclass
+class _Prepared:
+    context: TransferContext
+    cfg: CFG
+    parameters: Env
 
 
 class SummaryIndex:
-    """Resolved function summaries for one module."""
+    """Function summaries and shared state for one module."""
 
     def __init__(
         self,
         module: ast.Module,
-        functions: Dict[str, _Function],
-        summaries: Dict[str, FuncSummary],
-        base_context: TransferContext,
-        qualnames_by_node: Dict[int, str],
+        specs: TaintSpecs,
+        import_map: Optional[ImportMap],
+        taint_mode: str,
     ) -> None:
         self.module = module
-        self.functions = functions
-        self.summaries = summaries
-        self.base_context = base_context
-        self._qualnames_by_node = qualnames_by_node
+        self.table = SymbolTable(module)
+        self.functions = self.table.functions
+        self.resolver = CallResolver(self.table)
+        self.summaries: Dict[str, FuncSummary] = {}
+        self.base_context = TransferContext.from_module(
+            module, specs=specs, import_map=import_map, taint_mode=taint_mode
+        )
+        self.base_context.calls = self.resolver
+        self._prepared: Dict[str, _Prepared] = {}
+        self._spent: Dict[str, float] = {}
+        self._updates: Dict[str, int] = {}
+        self._queue: deque[str] = deque()
+        self._queued: Set[str] = set()
+        self._readers: Dict[str, Set[str]] = {}
+        self.resolver.on_parameter_change = self._enqueue
 
-    def qualname_for(self, node: ast.AST) -> str:
-        return self._qualnames_by_node[id(node)]
+    def build(self) -> "SummaryIndex":
+        for name, function in self.functions.items():
+            for used in function.names | function.attributes:
+                self._readers.setdefault(used, set()).add(name)
+        class_scopes = [f"class:{name}" for name in self.table.classes]
+        order = [name for component in self._components() for name in component]
+        for name in ("", *class_scopes, *order):
+            self._enqueue(name)
+        while self._queue:
+            name = self._queue.popleft()
+            self._queued.remove(name)
+            if name in self.functions:
+                self._update_function(name)
+            else:
+                self._update_module_scope(name)
+        self._close_class_state()
+        return self
 
-    def resolve_call(self, call: ast.Call, caller: str = "") -> Optional[FuncSummary]:
-        dotted = _node_name(call.func)
-        if not dotted:
-            return None
-        root, separator, suffix = dotted.partition(".")
-        if root in {"self", "cls"} and separator:
-            function = self.functions.get(caller)
-            if function is not None and function.class_qualname:
-                target = function.class_qualname + "." + suffix
-                return self.summaries.get(target)
-        if dotted in self.summaries:
-            return self.summaries[dotted]
-        if separator:
-            return None
+    def scopes(self) -> List[Scope]:
+        """Return every function, class body, and the module body to report on."""
+        result = []
+        for function in sorted(
+            self.table.function_by_node.values(),
+            key=lambda item: (item.node.lineno, item.node.col_offset, item.qualname),
+        ):
+            result.append(
+                Scope(
+                    function.node,
+                    self._function_context(function),
+                    self._entry_env(function),
+                    function.node.lineno,
+                )
+            )
+        for name in self.table.classes:
+            body = self._statements(f"class:{name}")
+            if body:
+                context = self._module_context(f"class:{name}")
+                env = dict(self.resolver.globals)
+                result.append(Scope(body, context, env, body[0].lineno))
+        result.append(Scope(self._statements(""), self._module_context(""), {}, 1))
+        return result
 
-        parts = caller.split(".") if caller else []
-        candidates = [".".join((*parts[:depth], dotted)) for depth in range(len(parts), 0, -1)]
-        candidates.append(dotted)
-        for candidate in candidates:
-            summary = self.summaries.get(candidate)
-            if summary is not None:
-                return summary
-        return None
+    def _components(self) -> List[List[str]]:
+        """Order functions so that helpers usually come before their callers."""
+        by_name: Dict[str, List[str]] = {}
+        for qualname, function in self.functions.items():
+            by_name.setdefault(function.node.name, []).append(qualname)
+        for name, info in self.table.classes.items():
+            constructor = self.table.method(name, "__init__")
+            if constructor:
+                by_name.setdefault(info.node.name, []).append(constructor)
+        graph = {
+            qualname: {
+                callee
+                for used in function.names | function.attributes
+                for callee in by_name.get(used, ())
+            }
+            for qualname, function in self.functions.items()
+        }
+        return _strongly_connected_components(graph)
 
-    def resolver_for(self, caller: str):
-        return lambda call: self.resolve_call(call, caller)
+    def _enqueue(self, name: str) -> None:
+        if name not in self._queued:
+            self._queued.add(name)
+            self._queue.append(name)
+
+    def _enqueue_readers(self, name: str) -> None:
+        for reader in sorted(self._readers.get(name, ())):
+            self._enqueue(reader)
+
+    # Scope setup
+
+    def _function_context(self, function: Function) -> TransferContext:
+        context = TransferContext.from_module(
+            self.module, function.node, base_context=self.base_context
+        )
+        context.calls = self.resolver
+        context.scope_name = function.qualname
+        return context
+
+    def _module_context(self, name: str) -> TransferContext:
+        context = TransferContext.from_module(self.module, base_context=self.base_context)
+        context.calls = self.resolver
+        info = self.table.classes.get(name.partition(":")[2])
+        context.scope_name = info.encloser if info is not None else ""
+        return context
+
+    def _statements(self, name: str) -> List[ast.stmt]:
+        if name:
+            return class_body(self.table.classes[name.partition(":")[2]].node)
+        # Class and function definitions are analyzed as their own scopes.
+        return [
+            statement
+            for statement in self.module.body
+            if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        ]
+
+    def _reference_env(self, function: Function) -> Env:
+        """Return the known types of a function's parameters and receiver."""
+        env: Env = {}
+        arguments = function.node.args
+        for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs):
+            classes = annotated_classes(argument.annotation, self.table, function.encloser)
+            if classes:
+                env[REFERENCE_PREFIX + argument.arg] = frozenset(
+                    make_reference("instance", name) for name in classes
+                )
+        passed = self.resolver.parameter_references.get(function.qualname, {})
+        for name, references in passed.items():
+            key = REFERENCE_PREFIX + name
+            env[key] = join(env.get(key, CLEAN), references)
+        if function.receiver:
+            kind = "class" if function.kind == "classmethod" else "self"
+            env[REFERENCE_PREFIX + function.receiver] = frozenset(
+                {make_reference(kind, function.owner)}
+            )
+            for key, value in self.resolver.state(function.owner).items():
+                if key.startswith(REFERENCE_PREFIX):
+                    name = key.removeprefix(REFERENCE_PREFIX)
+                    env[f"{REFERENCE_PREFIX}{function.receiver}.{name}"] = value
+        return env
+
+    def _entry_env(self, function: Function) -> Env:
+        """Return the known taint when a function starts, for reporting findings."""
+        env = join_env(self.resolver.shared_env(function), self._reference_env(function))
+        if function.receiver:
+            for key, value in self.resolver.state(function.owner).items():
+                if not key.startswith(REFERENCE_PREFIX):
+                    env[f"{function.receiver}.{key}"] = value
+        for name, taint in init_handler_env(function.node, self.module).items():
+            env[name] = join(env.get(name, CLEAN), taint)
+        return join_env(env, self._default_env(function))
+
+    def _default_env(self, function: Function) -> Env:
+        arguments = function.node.args
+        positional = [*arguments.posonlyargs, *arguments.args]
+        pairs: List[Tuple[ast.arg, Optional[ast.expr]]] = list(
+            zip(positional[len(positional) - len(arguments.defaults) :], arguments.defaults)
+        )
+        pairs.extend(zip(arguments.kwonlyargs, arguments.kw_defaults))
+        env: Env = {}
+        for argument, default in pairs:
+            if default is None or isinstance(default, ast.Constant):
+                continue
+            taint = eval_expr(default, dict(self.resolver.globals), self._module_context(""))
+            if taint:
+                env[argument.arg] = taint
+        return env
+
+    # Module and class bodies
+
+    def _update_module_scope(self, name: str) -> None:
+        if not self._count_update(name):
+            return
+        try:
+            context = self._module_context(name)
+            cfg = CFGBuilder().build(self._statements(name))
+            initial = dict(self.resolver.globals) if name else {}
+            env = _exit_env(cfg, _solve(cfg, context, initial, _MAX_FUNCTION_SECONDS))
+        except Exception as exc:
+            logger.warning("summary_skipped %s: %s", name or "module", exc)
+            return
+        self.resolver.callers.setdefault("", set())
+        if not name:
+            self._merge_globals(
+                {
+                    key: value
+                    for key, value in env.items()
+                    if _path_root(key.removeprefix(REFERENCE_PREFIX)) in self.table.module_names
+                }
+            )
+            return
+        class_name = name.partition(":")[2]
+        bound = {
+            item.id
+            for statement in self._statements(name)
+            for item in ast.walk(statement)
+            if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)
+        }
+        self._merge_class_state(
+            class_name,
+            {
+                key: value
+                for key, value in env.items()
+                if _path_root(key.removeprefix(REFERENCE_PREFIX)) in bound
+            },
+        )
+
+    def _merge_globals(self, values: Env) -> None:
+        for key, value in values.items():
+            previous = self.resolver.globals.get(key, CLEAN)
+            merged = join(previous, concrete(value))
+            if merged != previous:
+                self.resolver.globals[key] = merged
+                self._enqueue_readers(_path_root(key.removeprefix(REFERENCE_PREFIX)))
+
+    def _merge_class_state(self, class_name: str, values: Env) -> None:
+        state = self.resolver.class_state.setdefault(class_name, {})
+        for key, value in values.items():
+            previous = state.get(key, CLEAN)
+            merged = join(previous, concrete(value))
+            if merged != previous:
+                state[key] = merged
+                self._enqueue_readers(_path_root(key.removeprefix(REFERENCE_PREFIX)))
+
+    def _close_class_state(self) -> None:
+        """Copy state between fields, as in ``self.command = self.raw``."""
+        for _ in range(_MAX_UPDATES):
+            changed = False
+            for function in self.functions.values():
+                summary = self.summaries.get(function.qualname)
+                if not function.receiver or summary is None:
+                    continue
+                state = self.resolver.state(function.owner)
+                mapped = {
+                    index: state.get(slot.partition(":")[2], CLEAN)
+                    for index, slot in enumerate(summary.slots, len(summary.params))
+                    if slot.startswith("self:")
+                }
+                own = self.resolver.class_state.setdefault(function.owner, {})
+                for effect, taint in summary.effects.items():
+                    kind, _, name = effect.partition(":")
+                    if kind != "self":
+                        continue
+                    merged = join(own.get(name, CLEAN), substitute(taint, mapped))
+                    if merged != own.get(name, CLEAN):
+                        own[name] = merged
+                        changed = True
+            if not changed:
+                return
+
+    # Functions
+
+    def _count_update(self, name: str) -> bool:
+        self._updates[name] = self._updates.get(name, 0) + 1
+        return self._updates[name] <= _MAX_UPDATES
+
+    def _update_function(self, name: str) -> None:
+        function = self.functions[name]
+        previous = self.summaries.get(name)
+        if previous is not None and previous.conservative:
+            return
+        if self._count_update(name):
+            started = time.monotonic()
+            remaining = _MAX_FUNCTION_SECONDS - self._spent.get(name, 0.0)
+            try:
+                if remaining <= 0:
+                    raise AnalysisBudgetExceeded("summary exceeded the 2-second function limit")
+                summary = self._summarize(function, remaining)
+            except Exception as exc:
+                logger.warning("summary_skipped %s: %s", name, exc)
+                summary = _conservative_summary(function)
+            self._spent[name] = self._spent.get(name, 0.0) + time.monotonic() - started
+        else:
+            summary = _conservative_summary(function)
+        if summary == previous:
+            return
+        self.summaries[name] = summary
+        self.resolver.summaries[name] = summary
+        for caller in sorted(self.resolver.callers.get(name, ())):
+            self._enqueue(caller)
+        if "" in self.resolver.callers.get(name, ()):
+            for class_name in self.table.classes:
+                self._enqueue(f"class:{class_name}")
+
+    def _prepare(self, function: Function, summary: FuncSummary) -> _Prepared:
+        prepared = self._prepared.get(function.qualname)
+        if prepared is not None:
+            return prepared
+        context = self._function_context(function)
+        env: Env = {}
+        line = function.node.lineno
+        for index, name in enumerate(summary.params):
+            # A receiver is tracked through its fields instead of as a whole.
+            if name == function.receiver and index == 0:
+                continue
+            env[name] = _symbolic(index, line)
+            context.symbolic_params[name] = f"PARAM:{index}"
+        for index, slot in enumerate(summary.slots, len(summary.params)):
+            kind, _, name = slot.partition(":")
+            path = f"{function.receiver}.{name}" if kind == "self" else name
+            env[path] = _symbolic(index, line)
+        for name, taint in init_handler_env(function.node, self.module).items():
+            env[name] = join(env.get(name, CLEAN), taint)
+        prepared = _Prepared(context, CFGBuilder().build(function.node), env)
+        self._prepared[function.qualname] = prepared
+        return prepared
+
+    def _summarize(self, function: Function, seconds: float) -> FuncSummary:
+        summary = _empty_summary(function)
+        prepared = self._prepare(function, summary)
+        context, cfg = prepared.context, prepared.cfg
+        shared = self.resolver.shared_env(function)
+        references = self._reference_env(function)
+        initial = {
+            **{
+                key: value
+                for key, value in shared.items()
+                if key.startswith(REFERENCE_PREFIX) or _path_root(key) in function.global_names
+            },
+            **references,
+            **prepared.parameters,
+        }
+        entry_envs = _solve(cfg, context, initial, seconds)
+
+        returned = CLEAN
+        return_references = CLEAN
+        sink_hits: Dict[int, Set[SinkHit]] = {}
+        for block_id in sorted(cfg.blocks):
+            env = dict(entry_envs.get(block_id, {}))
+            for cfg_node in cfg.blocks[block_id].nodes:
+                statement = cfg_node.ast
+                for call, call_env in walk_calls(statement, dict(env), context):
+                    _record_direct_sink_hits(call, call_env, context, sink_hits)
+                    _record_summary_sink_hits(call, call_env, context, self.resolver, sink_hits)
+                if cfg_node.kind == "stmt":
+                    for value in _returned_values(statement):
+                        scratch = dict(env)
+                        returned = join(returned, eval_expr(value, scratch, context))
+                        return_references = join(
+                            return_references,
+                            self.resolver.references(value, scratch, context),
+                        )
+                transfer_node(cfg_node, env, context)
+
+        _store_returns(summary, returned)
+        summary.return_references = frozenset(map(strip_receiver, return_references))
+        summary.param_to_sink = {
+            index: sorted(hits, key=_sink_hit_key)[:8] for index, hits in sorted(sink_hits.items())
+        }
+        self._store_effects(function, summary, _exit_env(cfg, entry_envs), initial)
+        return summary
+
+    def _store_effects(
+        self, function: Function, summary: FuncSummary, env: Env, initial: Env
+    ) -> None:
+        class_values: Env = {}
+        for index, slot in enumerate(summary.slots, len(summary.params)):
+            kind, _, name = slot.partition(":")
+            path = f"{function.receiver}.{name}" if kind == "self" else name
+            value = _read_path(path, env)
+            if value != _symbolic(index, function.node.lineno):
+                summary.effects[slot] = value
+                if kind == "self":
+                    class_values[name] = value
+        for index, name in enumerate(summary.params):
+            for key in sorted(env):
+                if (
+                    not key.startswith(MUTATION_PREFIX)
+                    or _path_root(key.removeprefix(MUTATION_PREFIX)) != name
+                ):
+                    continue
+                summary.effects[f"arg:{index}:{split_mutation(key, name)}"] = env[key]
+
+        global_values: Env = {}
+        for key, value in env.items():
+            path = key.removeprefix(REFERENCE_PREFIX)
+            if path.startswith("\0") or _path_root(path) not in function.global_names:
+                continue
+            if value and value != initial.get(key):
+                global_values[key] = value
+                if path == key:
+                    summary.effects[f"global:{path}"] = value
+        self._merge_globals(global_values)
+
+        if function.receiver:
+            prefix = f"{REFERENCE_PREFIX}{function.receiver}."
+            for key, value in env.items():
+                if key.startswith(prefix):
+                    class_values[REFERENCE_PREFIX + key.removeprefix(prefix)] = value
+            self._merge_class_state(function.owner, class_values)
+
+        if any(item.encloser == function.qualname for item in self.functions.values()):
+            closure = {
+                key: known
+                for key, value in env.items()
+                if not key.startswith(MUTATION_PREFIX) and (known := concrete(value))
+            }
+            if closure != self.resolver.closures.get(function.qualname):
+                self.resolver.closures[function.qualname] = closure
+                for item in self.functions.values():
+                    if item.encloser and item.qualname.startswith(function.qualname + "."):
+                        self._enqueue(item.qualname)
 
 
 def build_function_summaries(
@@ -265,176 +675,60 @@ def build_function_summaries(
     taint_mode: str = "balanced",
 ) -> SummaryIndex:
     """Build bounded, deterministic summaries for all local functions."""
-    functions, qualnames_by_node = _collect_functions(module)
-    base_context = TransferContext.from_module(
-        module,
-        specs=specs,
-        import_map=import_map,
-        taint_mode=taint_mode,
-    )
-    graph = {
-        name: {
-            summary_name
-            for call in _function_calls(function.node)
-            if (summary_name := _resolve_function_name(call, name, functions)) is not None
-        }
-        for name, function in functions.items()
-    }
-    summaries = {name: _empty_summary(function) for name, function in functions.items()}
-    index = SummaryIndex(module, functions, summaries, base_context, qualnames_by_node)
-    prepared: Dict[str, Any] = {}
-    deadlines = {}
-    failed = set()
-    for component in _strongly_connected_components(graph):
-        converged = False
-        for _ in range(_MAX_SCC_ROUNDS):
-            updated = {}
-            for name in sorted(component):
-                if name in failed:
-                    updated[name] = _conservative_summary(functions[name])
-                    continue
-                if name not in deadlines:
-                    deadlines[name] = time.monotonic() + 2.0
-                deadline = deadlines[name]
-                try:
-                    updated[name] = _summarize_function(
-                        module,
-                        functions[name],
-                        index,
-                        base_context,
-                        prepared,
-                        deadline,
-                    )
-                except Exception as exc:
-                    failed.add(name)
-                    logger.warning(
-                        "summary_skipped %s: %s",
-                        name,
-                        exc,
-                    )
-                    updated[name] = _conservative_summary(functions[name])
-            if all(updated[name] == summaries[name] for name in component):
-                summaries.update(updated)
-                converged = True
-                break
-            summaries.update(updated)
-        if not converged:
-            for name in component:
-                summaries[name] = _conservative_summary(functions[name])
-    return index
+    return SummaryIndex(module, specs, import_map, taint_mode).build()
 
 
-def _collect_functions(
-    module: ast.Module,
-) -> tuple[Dict[str, _Function], Dict[int, str]]:
-    parents = _function_parent_map(module)
-    functions: Dict[str, _Function] = {}
-    qualnames_by_node = {}
-    nodes = sorted(
-        (
-            node
-            for node in ast.walk(module)
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+def _solve(cfg: CFG, context: TransferContext, initial: Env, seconds: float) -> Dict[int, Env]:
+    return Solver(
+        cfg,
+        lambda node, env: transfer_node(node, env, context),
+        refine_edge=lambda edge, env: (
+            refine_edge(edge, env, context) if isinstance(edge, Edge) else env
         ),
-        key=lambda node: (
-            getattr(node, "lineno", 0),
-            getattr(node, "col_offset", 0),
-            node.name,
-        ),
-    )
-    for node in nodes:
-        qualname = _function_qualname(node, parents)
-        qualnames_by_node[id(node)] = qualname
-        class_qualname = ""
-        parent = parents.get(node)
-        while parent is not None:
-            if isinstance(parent, ast.ClassDef):
-                class_parts = []
-                class_parent: Optional[ast.AST] = parent
-                while class_parent is not None:
-                    if isinstance(
-                        class_parent,
-                        (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
-                    ):
-                        class_parts.append(class_parent.name)
-                    class_parent = parents.get(class_parent)
-                class_qualname = ".".join(reversed(class_parts))
-                break
-            parent = parents.get(parent)
-        functions[qualname] = _Function(node, qualname, class_qualname)
-    return functions, qualnames_by_node
+        init_env=initial,
+        deadline_s=seconds,
+    ).solve()
 
 
-def _function_parent_map(module: ast.Module) -> Dict[ast.AST, ast.AST]:
-    parents = {}
-    for parent in ast.walk(module):
-        for child in ast.iter_child_nodes(parent):
-            parents[child] = parent
-    return parents
+def _exit_env(cfg: CFG, entry_envs: Mapping[int, Env]) -> Env:
+    if cfg.exit in entry_envs:
+        return entry_envs[cfg.exit]
+    # A function that never returns still changes shared state.
+    result: Env = {}
+    for env in entry_envs.values():
+        result = join_env(result, env)
+    return result
 
 
-def _function_qualname(
-    node: ast.FunctionDef | ast.AsyncFunctionDef,
-    parents: Mapping[ast.AST, ast.AST],
-) -> str:
-    enclosing = []
-    parent = parents.get(node)
-    while parent is not None:
-        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            enclosing.append(parent.name)
-        parent = parents.get(parent)
-    return ".".join((*reversed(enclosing), node.name))
+def _symbolic(index: int, line: int) -> Taint:
+    label = f"PARAM:{index}"
+    return frozenset({Item(label, Origin(label, "param", line, 0), frozenset())})
 
 
-def _function_calls(
-    function: Union[ast.FunctionDef, ast.AsyncFunctionDef],
-) -> List[ast.Call]:
-    calls = []
-
-    def visit(node: ast.AST) -> None:
-        if node is not function and isinstance(
-            node,
-            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda),
-        ):
-            return
-        if isinstance(node, ast.Call):
-            calls.append(node)
-        for child in ast.iter_child_nodes(node):
-            visit(child)
-
-    for statement in function.body:
-        visit(statement)
-    return sorted(
-        calls,
-        key=lambda call: (
-            getattr(call, "lineno", 0),
-            getattr(call, "col_offset", 0),
-            _node_name(call.func),
-        ),
-    )
+def _returned_values(statement: ast.AST) -> Sequence[ast.expr]:
+    """Return values passed to the caller by ``return`` and ``yield``."""
+    values: List[ast.expr] = []
+    if isinstance(statement, ast.Return) and statement.value is not None:
+        values.append(statement.value)
+    stack: List[ast.AST] = [statement]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(node, (ast.Yield, ast.YieldFrom)) and node.value is not None:
+            values.append(node.value)
+        stack.extend(ast.iter_child_nodes(node))
+    return values
 
 
-def _resolve_function_name(
-    call: ast.Call, caller: str, functions: Mapping[str, _Function]
-) -> Optional[str]:
-    dotted = _node_name(call.func)
-    if not dotted:
-        return None
-    root, separator, suffix = dotted.partition(".")
-    function = functions.get(caller)
-    if root in {"self", "cls"} and separator and function:
-        target = f"{function.class_qualname}.{suffix}"
-        return target if target in functions else None
-    if dotted in functions:
-        return dotted
-    if separator:
-        return None
-    parts = caller.split(".")
-    for depth in range(len(parts), 0, -1):
-        candidate = ".".join((*parts[:depth], dotted))
-        if candidate in functions:
-            return candidate
-    return dotted if dotted in functions else None
+def _store_returns(summary: FuncSummary, returned: Taint) -> None:
+    by_parameter: Dict[int, FrozenSet[str]] = {}
+    for item in returned:
+        index = _parameter_index(item.label)
+        if index is not None:
+            by_parameter[index] = by_parameter.get(index, item.neutralized) & item.neutralized
+    summary.param_to_return = by_parameter
+    summary.intrinsic_return = frozenset(item for item in returned if not is_symbolic(item))
 
 
 def _strongly_connected_components(graph: Mapping[str, set]) -> List[List[str]]:
@@ -500,7 +794,7 @@ def _parameter_layout(
     return params, len(positional), varargs_index, kwargs_index
 
 
-def _empty_summary(function: _Function) -> FuncSummary:
+def _empty_summary(function: Function) -> FuncSummary:
     params, positional_count, varargs_index, kwargs_index = _parameter_layout(function.node)
     return FuncSummary(
         function.qualname,
@@ -512,12 +806,17 @@ def _empty_summary(function: _Function) -> FuncSummary:
         positional_count,
         varargs_index,
         kwargs_index,
+        slots=[
+            *(f"self:{name}" for name in sorted(function.receiver_fields - {"*"})),
+            *(f"free:{name}" for name in sorted(function.free_names)),
+        ],
     )
 
 
-def _conservative_summary(function: _Function) -> FuncSummary:
+def _conservative_summary(function: Function) -> FuncSummary:
     summary = _empty_summary(function)
-    summary.param_to_return = {index: frozenset() for index in range(len(summary.params))}
+    count = len(summary.params) + len(summary.slots)
+    summary.param_to_return = {index: frozenset() for index in range(count)}
     summary.conservative = True
     return summary
 
@@ -546,98 +845,13 @@ def _summary_hops(path: Tuple[Hop, ...], extra: Optional[Hop] = None):
     return tuple(bounded)
 
 
-def _summarize_function(
-    module: ast.Module,
-    function: _Function,
-    index: SummaryIndex,
-    base_context: TransferContext,
-    prepared,
-    deadline: float,
-) -> FuncSummary:
-    node = function.node
-    summary = _empty_summary(function)
-    cached = prepared.get(function.qualname)
-    if cached is None:
-        context = TransferContext.from_module(module, node, base_context=base_context)
-        context.summary_resolver = index.resolver_for(function.qualname)
-        symbolic_env = {}
-        for parameter_index, name in enumerate(summary.params):
-            line = getattr(node, "lineno", 1)
-            origin = Origin(f"PARAM:{parameter_index}", "param", line, 0)
-            symbolic_env[name] = frozenset(
-                {
-                    Item(
-                        f"PARAM:{parameter_index}",
-                        origin,
-                        frozenset(),
-                    )
-                }
-            )
-        for name, taint in init_handler_env(node, module).items():
-            symbolic_env[name] = join(symbolic_env.get(name, CLEAN), taint)
-
-        cfg = CFGBuilder().build(node)
-        cached = (context, cfg, symbolic_env)
-        prepared[function.qualname] = cached
-    context, cfg, symbolic_env = cached
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise AnalysisBudgetExceeded("summary exceeded the 2-second function limit")
-    entry_envs = Solver(
-        cfg,
-        lambda cfg_node, env: transfer_node(cfg_node, env, context),
-        init_env=symbolic_env,
-        deadline_s=remaining,
-    ).solve()
-
-    return_values: List[Taint] = []
-    sink_hits: Dict[int, set] = {}
-    for block_id in sorted(cfg.blocks):
-        env = dict(entry_envs.get(block_id, {}))
-        for cfg_node in cfg.blocks[block_id].nodes:
-            for call in _walk_calls(cfg_node.ast, env, context):
-                _record_direct_sink_hits(call, env, context, sink_hits)
-                _record_summary_sink_hits(call, env, context, sink_hits)
-            if isinstance(cfg_node.ast, ast.Return) and cfg_node.ast.value:
-                return_values.append(eval_expr(cfg_node.ast.value, env, context))
-            transfer_node(cfg_node, env, context)
-
-    combined_return = CLEAN
-    for value in return_values:
-        combined_return = join(combined_return, value)
-    neutralized_by_parameter: Dict[int, FrozenSet[str]] = {}
-    parameter_items: Dict[int, List[Item]] = {}
-    intrinsic: Set[Item] = set()
-    for item in combined_return:
-        maybe_param_index = _parameter_index(item.label)
-        if maybe_param_index is None:
-            intrinsic.add(item)
-        else:
-            parameter_items.setdefault(maybe_param_index, []).append(item)
-    for parameter_index, items in parameter_items.items():
-        kinds = set(items[0].neutralized)
-        for item in items[1:]:
-            kinds.intersection_update(item.neutralized)
-        neutralized_by_parameter[parameter_index] = frozenset(kinds)
-    summary.param_to_return = neutralized_by_parameter
-    summary.intrinsic_return = frozenset(intrinsic)
-    summary.param_to_sink = {
-        parameter_index: sorted(hits, key=_sink_hit_key)[:8]
-        for parameter_index, hits in sorted(sink_hits.items())
-        if hits
-    }
-    if time.monotonic() > deadline:
-        raise AnalysisBudgetExceeded("summary exceeded the 2-second function limit")
-    return summary
-
-
 def _record_direct_sink_hits(call, env, context, sink_hits) -> None:
     matched = match_call_sink(call, context)
     if matched is None:
         return
     spec, sink_name = matched
     for argument in _selected_arguments(spec, call):
-        taint = eval_expr(argument, env, context)
+        taint = eval_expr(argument, dict(env), context)
         for item in is_hit(taint, spec.kind):
             parameter_index = _parameter_index(item.label)
             if parameter_index is None:
@@ -654,37 +868,29 @@ def _record_direct_sink_hits(call, env, context, sink_hits) -> None:
             sink_hits.setdefault(parameter_index, set()).add(hit)
 
 
-def _record_summary_sink_hits(call, env, context, sink_hits) -> None:
-    if context.summary_resolver is None:
-        return
-    callee_summary = context.summary_resolver(call)
-    if callee_summary is None:
-        return
-    mapped = map_summary_arguments(call, callee_summary, env, context)
-    call_name = callee_summary.qualname
-    call_hop = Hop(
-        getattr(call, "lineno", 0),
-        call_name,
-        f"summary: via {call_name}()",
-        getattr(call, "col_offset", 0) + 1,
-    )
-    for callee_index, hits in callee_summary.param_to_sink.items():
-        actual = mapped.get(callee_index, CLEAN)
-        for sink_hit in hits:
-            for item in is_hit(
-                neutralize(actual, sink_hit.neutralized_so_far),
-                sink_hit.kind,
-            ):
-                parameter_index = _parameter_index(item.label)
-                if parameter_index is None:
-                    continue
-                propagated = SinkHit(
-                    sink_hit.kind,
-                    sink_hit.rule_id,
-                    sink_hit.name,
-                    sink_hit.line,
-                    sink_hit.col,
-                    item.neutralized,
-                    _summary_hops(sink_hit.path, call_hop),
-                )
-                sink_hits.setdefault(parameter_index, set()).add(propagated)
+def _record_summary_sink_hits(call, env, context, resolver, sink_hits) -> None:
+    for applied in resolver.applied(call, dict(env), context):
+        name = applied.summary.qualname
+        call_hop = Hop(
+            getattr(call, "lineno", 0),
+            name,
+            f"summary: via {name}()",
+            getattr(call, "col_offset", 0) + 1,
+        )
+        for callee_index, hits in applied.summary.param_to_sink.items():
+            actual = applied.mapped.get(callee_index, CLEAN)
+            for sink_hit in hits:
+                for item in is_hit(neutralize(actual, sink_hit.neutralized_so_far), sink_hit.kind):
+                    index = _parameter_index(item.label)
+                    if index is None:
+                        continue
+                    propagated = SinkHit(
+                        sink_hit.kind,
+                        sink_hit.rule_id,
+                        sink_hit.name,
+                        sink_hit.line,
+                        sink_hit.col,
+                        item.neutralized,
+                        _summary_hops(sink_hit.path, call_hop),
+                    )
+                    sink_hits.setdefault(index, set()).add(propagated)

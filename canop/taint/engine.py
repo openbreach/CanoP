@@ -9,10 +9,10 @@ from typing import List, Optional, Set
 from ..ignore import _is_ignored, _load_ignore_patterns
 from .cfg import CFGBuilder, Edge
 from .guards import refine_edge
-from .python_models import ImportMap, detect_framework_handler, init_handler_env
+from .python_models import ImportMap, detect_framework_handler
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
-from .summaries import build_function_summaries
+from .summaries import Scope, build_function_summaries
 from .trace import TraceStep, build_trace
 from .transfer import RawFinding, TransferContext, _chained_name, collect_findings, transfer_node
 
@@ -60,6 +60,21 @@ _FIX_HINT_BY_KIND = {
     "deser": "Use a safe serialization format for untrusted data.",
     "redirect": "Allowlist redirect destinations.",
 }
+
+
+def _without_repeats(findings: List[dict]) -> List[dict]:
+    """Drop call-site findings already reported at the sink for the same source."""
+    direct = {
+        (item["rule_id"], item["line"], item["source"]["line"])
+        for item in findings
+        if item["sink"]["line"] == item["line"]
+    }
+    return [
+        item
+        for item in findings
+        if item["sink"]["line"] == item["line"]
+        or (item["rule_id"], item["sink"]["line"], item["source"]["line"]) not in direct
+    ]
 
 
 class TaintEngine:
@@ -120,52 +135,12 @@ class TaintEngine:
                 import_map=import_map,
                 taint_mode=self.taint_mode,
             )
-            functions = sorted(
-                (
-                    node
-                    for node in ast.walk(tree)
-                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                ),
-                key=lambda node: (
-                    getattr(node, "lineno", 0),
-                    getattr(node, "col_offset", 0),
-                    node.name,
-                ),
-            )
-            for function in functions:
-                findings.extend(
-                    self._analyze_scope(
-                        function,
-                        tree,
-                        import_map,
-                        rel_path,
-                        lines,
-                        getattr(function, "lineno", 1),
-                        summaries.resolver_for(summaries.qualname_for(function)),
-                        summaries.base_context,
-                    )
-                )
-
-            module_statements = [
-                node
-                for node in tree.body
-                if not isinstance(
-                    node,
-                    (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
-                )
+            file_findings = [
+                finding
+                for scope in summaries.scopes()
+                for finding in self._analyze_scope(scope, tree, rel_path, lines)
             ]
-            findings.extend(
-                self._analyze_scope(
-                    module_statements,
-                    tree,
-                    import_map,
-                    rel_path,
-                    lines,
-                    1,
-                    summaries.resolver_for(""),
-                    summaries.base_context,
-                )
-            )
+            findings.extend(_without_repeats(file_findings))
 
         return sorted(
             findings,
@@ -179,31 +154,17 @@ class TaintEngine:
 
     def _analyze_scope(
         self,
-        scope,
+        scope: Scope,
         module: ast.Module,
-        import_map: ImportMap,
         rel_path: str,
         lines: List[str],
-        scope_line: int,
-        summary_resolver=None,
-        base_context: Optional[TransferContext] = None,
     ) -> List[dict]:
         try:
             started = time.monotonic()
-            context = TransferContext.from_module(
-                module,
-                scope if isinstance(scope, ast.AST) else None,
-                self.specs,
-                import_map=import_map,
-                taint_mode=self.taint_mode,
-                base_context=base_context,
-            )
-            context.summary_resolver = summary_resolver
-            cfg = CFGBuilder().build(scope)
-            init_env = {}
-            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                init_env = init_handler_env(scope, module)
-                _, _, detected = detect_framework_handler(scope, module)
+            context = scope.context
+            cfg = CFGBuilder().build(scope.body)
+            if isinstance(scope.body, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _, _, detected = detect_framework_handler(scope.body, module)
                 if detected:
                     self.framework_handler_count += 1
             remaining = _MAX_ANALYSIS_SECONDS - (time.monotonic() - started)
@@ -217,7 +178,7 @@ class TaintEngine:
                 refine_edge=lambda edge, env: (
                     refine_edge(edge, env, context) if isinstance(edge, Edge) else env
                 ),
-                init_env=init_env,
+                init_env=scope.initial_env,
                 deadline_s=remaining,
             ).solve()
             findings = [
@@ -233,7 +194,7 @@ class TaintEngine:
             logger.warning(
                 "analysis_skipped %s:%d: %s",
                 rel_path,
-                scope_line,
+                scope.line,
                 exc,
             )
             return []

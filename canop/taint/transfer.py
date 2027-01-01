@@ -2,10 +2,10 @@
 
 import ast
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import (
-    AbstractSet,
-    Callable,
+    TYPE_CHECKING,
     Dict,
     Iterable,
     List,
@@ -29,10 +29,20 @@ from .lattice import (
     join,
     neutralize,
 )
-from .python_models import ImportMap, is_clean_context_call
+from .python_models import ImportMap, is_clean_context_call, local_imports
 from .specs import SinkSpec, TaintSpecs
 
+if TYPE_CHECKING:
+    from .summaries import FuncSummary
+
 _NOT_CONSTANT = object()
+MUTATION_PREFIX = "\0mut:"
+_CONTAINER_ONLY_METHODS = frozenset(
+    {"append", "appendleft", "extend", "extendleft", "insert", "setdefault"}
+)
+_MUTATING_METHODS = _CONTAINER_ONLY_METHODS | frozenset(
+    {"add", "push", "put", "put_nowait", "update", "write", "writelines"}
+)
 _DATABASE_RECEIVER_WORDS = frozenset(
     {"cur", "cursor", "cnx", "conn", "connection", "database", "db", "session"}
 )
@@ -46,26 +56,38 @@ _SQL_STATEMENT = re.compile(
 _SQL_BINDING_METHODS = frozenset({"filter_by", "ilike", "in_", "like", "not_in", "notin_"})
 
 
-class SinkSummary(Protocol):
-    kind: str
-    rule_id: str
-    name: str
-    line: int
-    col: int
-    neutralized_so_far: AbstractSet[str]
-    path: Sequence[Hop]
+class AppliedCall(Protocol):
+    """One in-file function a call may run, with taint mapped to its inputs."""
+
+    @property
+    def summary(self) -> "FuncSummary": ...
+
+    @property
+    def mapped(self) -> Mapping[int, Taint]: ...
 
 
-class FunctionSummary(Protocol):
-    qualname: str
-    params: Sequence[str]
-    has_varargs: bool
-    positional_count: int
-    varargs_index: Optional[int]
-    kwargs_index: Optional[int]
-    param_to_return: Mapping[int, AbstractSet[str]]
-    intrinsic_return: Taint
-    param_to_sink: Mapping[int, Sequence[SinkSummary]]
+class CallModel(Protocol):
+    """In-file call resolution, implemented by ``calls.CallResolver``."""
+
+    def evaluate(self, call: ast.Call, env: Env, ctx: "TransferContext") -> Optional[Taint]: ...
+
+    def applied(
+        self, call: ast.Call, env: Env, ctx: "TransferContext"
+    ) -> Sequence[AppliedCall]: ...
+
+    def callbacks(self, call: ast.Call, env: Env, ctx: "TransferContext") -> Sequence[ast.Call]: ...
+
+    def attribute(self, node: ast.Attribute, env: Env, ctx: "TransferContext") -> Taint: ...
+
+    def bind(
+        self, path: str, expression: ast.AST, env: Env, ctx: "TransferContext", node: ast.AST
+    ) -> bool: ...
+
+    def bind_references(
+        self, target: ast.AST, expression: Optional[ast.AST], env: Env, ctx: "TransferContext"
+    ) -> None: ...
+
+    def define(self, node: ast.AST, env: Env) -> None: ...
 
 
 @dataclass
@@ -79,7 +101,10 @@ class TransferContext:
     local_names: Set[str]
     taint_mode: str = "balanced"
     module: Optional[ast.Module] = None
-    summary_resolver: Optional[Callable[[ast.Call], Optional[FunctionSummary]]] = None
+    calls: Optional[CallModel] = None
+    scope_name: str = ""
+    # Parameters whose in-place changes are visible to the caller.
+    symbolic_params: Dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_module(
@@ -115,8 +140,15 @@ class TransferContext:
         local_names: Set[str] = set()
         local_assigned_names: Set[str] = set()
         if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            outer_names = _outer_names(scope)
             local_assigned_names = _assigned_names(scope)
-            local_names = _assigned_names(scope, include_imports=True)
+            local_names = _assigned_names(scope, include_imports=True) - outer_names
+            scoped_imports = local_imports(scope)
+            if scoped_imports.imports:
+                import_map = ImportMap(
+                    {**import_map.aliases, **scoped_imports.aliases},
+                    import_map.imports | scoped_imports.imports,
+                )
         shadowed_names = (
             base_context.shadowed_names | local_assigned_names
             if base_context is not None
@@ -139,7 +171,7 @@ class TransferContext:
             module_constants,
             shadowed_names,
             local_names,
-            taint_mode,
+            taint_mode if base_context is None else base_context.taint_mode,
             module,
         )
 
@@ -216,6 +248,15 @@ def _assigned_names(scope: ast.AST, include_imports: bool = False) -> Set[str]:
             names.update(item.asname or item.name for item in node.names if item.name != "*")
         stack.extend(ast.iter_child_nodes(node))
     return names
+
+
+def _outer_names(scope: ast.AST) -> Set[str]:
+    return {
+        name
+        for node in ast.walk(scope)
+        if isinstance(node, (ast.Global, ast.Nonlocal))
+        for name in node.names
+    }
 
 
 def _is_literal_collection(node: ast.AST, allow_frozenset: bool = True) -> bool:
@@ -342,7 +383,8 @@ def _path_root(path: str) -> str:
     return _path_parts(path)[0]
 
 
-def _path_parts(path: str) -> List[str]:
+@lru_cache(maxsize=65536)
+def _path_parts(path: str) -> Tuple[str, ...]:
     parts = []
     start = 0
     quote = None
@@ -364,7 +406,7 @@ def _path_parts(path: str) -> List[str]:
             start = index + (1 if character == "." else 0)
     if start < len(path):
         parts.append(path[start:])
-    return parts
+    return tuple(parts)
 
 
 def _is_descendant(path: str, parent: str) -> bool:
@@ -372,7 +414,8 @@ def _is_descendant(path: str, parent: str) -> bool:
 
 
 def _descendant_keys(env: Env, parent: str) -> Iterable[str]:
-    return (key for key in env if _is_descendant(key, parent))
+    prefixes = (parent + ".", parent + "[")
+    return [key for key in env if key.startswith(prefixes)]
 
 
 def _read_path(path: str, env: Env) -> Taint:
@@ -435,22 +478,19 @@ def _call_arguments(call: ast.Call) -> Tuple[ast.expr, ...]:
 
 
 def map_summary_arguments(
-    call: ast.Call, summary: FunctionSummary, env: Env, ctx: TransferContext
+    call: ast.Call,
+    summary: "FuncSummary",
+    env: Env,
+    ctx: TransferContext,
+    skip: int = 0,
 ) -> Dict[int, Taint]:
-    """Map known call arguments to summary parameters conservatively."""
+    """Map call arguments to summary parameters, skipping already bound positions."""
     params = summary.params
     positional_count = summary.positional_count
     varargs_index = summary.varargs_index
     kwargs_index = summary.kwargs_index
     mapped = {index: CLEAN for index in range(len(params))}
-    bound_receiver = (
-        isinstance(call.func, ast.Attribute)
-        and isinstance(call.func.value, ast.Name)
-        and call.func.value.id in {"self", "cls"}
-        and params
-        and params[0] in {"self", "cls"}
-    )
-    positional_index = 1 if bound_receiver else 0
+    positional_index = min(skip, positional_count)
     for argument in call.args:
         value_node = argument.value if isinstance(argument, ast.Starred) else argument
         value = eval_expr(value_node, env, ctx)
@@ -485,6 +525,36 @@ def map_summary_arguments(
         elif kwargs_index is not None:
             mapped[kwargs_index] = join(mapped[kwargs_index], value)
     return mapped
+
+
+def record_mutation(path: str, value: Taint, env: Env, ctx: Optional[TransferContext]) -> None:
+    """Remember an in-place change to a parameter so callers can see it."""
+    if ctx is None or not value:
+        return
+    label = ctx.symbolic_params.get(_path_root(path))
+    if label is None:
+        return
+    # A parameter that was rebound no longer refers to the caller's object.
+    if any(item.label == label for item in env.get(_path_root(path), CLEAN)):
+        key = MUTATION_PREFIX + path
+        env[key] = join(env.get(key, CLEAN), value)
+
+
+def _mutate_receiver(call: ast.Call, env: Env, ctx: TransferContext) -> None:
+    """Model built-in container methods that store their arguments."""
+    if not isinstance(call.func, ast.Attribute) or call.func.attr not in _MUTATING_METHODS:
+        return
+    receiver = call.func.value
+    path = _access_path(receiver) or _target_root(receiver)
+    if path is None or path in ctx.aliases:
+        return
+    if call.func.attr not in _CONTAINER_ONLY_METHODS and _is_database_name(_node_name(receiver)):
+        return
+    value = _argument_taint(call, env, ctx)
+    if value:
+        value = _record_hop(value, call, path, "stored by " + call.func.attr)
+        env[path] = join(env.get(path, CLEAN), value)
+        record_mutation(path, value, env, ctx)
 
 
 def _argument_taint(call: ast.Call, env: Env, ctx: TransferContext) -> Taint:
@@ -550,8 +620,15 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
         else:
             path = _access_path(expr)
             result = _read_path(path, env) if path is not None else eval_expr(expr.value, env, ctx)
+            if ctx.calls is not None:
+                result = join(result, ctx.calls.attribute(expr, env, ctx))
         return _record_hop(result, expr, _expr_label(expr), "propagation")
     if isinstance(expr, ast.Call):
+        if ctx.calls is not None:
+            known = ctx.calls.evaluate(expr, env, ctx)
+            if known is not None:
+                return known
+        _mutate_receiver(expr, env, ctx)
         dotted = _node_name(expr.func)
         if dotted:
             source = ctx.specs.match_source(dotted, "call", ctx)
@@ -578,32 +655,6 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
                 method is not None or root not in ctx.params
             ):
                 return CLEAN
-
-            if ctx.summary_resolver is not None:
-                summary = ctx.summary_resolver(expr)
-                if summary is not None:
-                    mapped = map_summary_arguments(expr, summary, env, ctx)
-                    result = summary.intrinsic_return
-                    for parameter_index, neutralized_kinds in summary.param_to_return.items():
-                        argument_taint = mapped.get(parameter_index, CLEAN)
-                        result = join(
-                            result,
-                            neutralize(argument_taint, neutralized_kinds),
-                        )
-                    hop = Hop(
-                        getattr(expr, "lineno", 0),
-                        summary.qualname,
-                        f"summary: via {summary.qualname}()",
-                        getattr(expr, "col_offset", -1) + 1,
-                    )
-                    result = frozenset(
-                        item
-                        if sum(trace_hop.note.startswith("summary") for trace_hop in item.trace)
-                        >= 3
-                        else next(iter(extend_trace(frozenset({item}), hop)))
-                        for item in result
-                    )
-                    return result
 
             result = CLEAN
             if isinstance(expr.func, ast.Attribute):
@@ -633,8 +684,10 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
     if isinstance(expr, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
         local_env = dict(env)
         result = CLEAN
+        targets: Set[str] = set()
         for generator in expr.generators:
             iterable_taint = eval_expr(generator.iter, local_env, ctx)
+            targets |= _assigned_names(generator.target)
             _bind_target(
                 generator.target,
                 iterable_taint,
@@ -657,6 +710,11 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
                     CLEAN,
                 ),
             )
+        for key, value in local_env.items():
+            if value and key not in env and _path_root(key) not in targets:
+                env[key] = value
+            elif key in env and key not in targets:
+                env[key] = join(env[key], value)
         return _record_hop(result, expr, "comprehension", "comprehension")
     if isinstance(expr, ast.Dict):
         return _join_expressions(
@@ -793,6 +851,15 @@ def _bind_target(
     expression: Optional[ast.AST] = None,
     ctx: Optional[TransferContext] = None,
 ) -> None:
+    if ctx is not None and ctx.calls is not None:
+        ctx.calls.bind_references(target, expression, env, ctx)
+        path = _access_path(target)
+        if path is not None and expression is not None:
+            if ctx.calls.bind(path, expression, env, ctx, node):
+                record_mutation(path, _read_path(path, env), env, ctx) if path != _path_root(
+                    path
+                ) else None
+                return
     if isinstance(target, ast.Name):
         _clear_descendants(env, target.id)
         if isinstance(expression, ast.Dict) and ctx is not None:
@@ -802,10 +869,27 @@ def _bind_target(
             env[target.id] = _record_hop(value, node, target.id, note)
     elif isinstance(target, (ast.Tuple, ast.List)):
         child_note = "unpack" if note == "assignment" else note
-        for child in target.elts:
-            _bind_target(child, value, env, node, child_note)
+        values: Sequence[Optional[ast.expr]] = [None] * len(target.elts)
+        if (
+            isinstance(expression, (ast.Tuple, ast.List))
+            and len(expression.elts) == len(target.elts)
+            and not any(isinstance(item, ast.Starred) for item in (*expression.elts, *target.elts))
+            and ctx is not None
+        ):
+            values = expression.elts
+        # Evaluate every element first so swaps read the previous values.
+        taints = [
+            value if item is None or ctx is None else eval_expr(item, env, ctx) for item in values
+        ]
+        for child, item, taint in zip(target.elts, values, taints):
+            _bind_target(child, taint, env, node, child_note, expression=item, ctx=ctx)
+    elif isinstance(target, ast.Starred):
+        _bind_target(target.value, value, env, node, note, ctx=ctx)
     elif isinstance(target, (ast.Attribute, ast.Subscript)):
         path = _access_path(target)
+        changed = path or _access_path(target.value) or _target_root(target)
+        if changed is not None:
+            record_mutation(changed, value, env, ctx)
         if path is not None and path != _path_root(path):
             if isinstance(expression, ast.Dict) and ctx is not None:
                 _clear_descendants(env, path)
@@ -869,7 +953,9 @@ def transfer_node(node, env: Env, ctx: TransferContext) -> Env:
                 env.pop(path, None)
     elif node.kind == "forbind" and isinstance(statement, (ast.For, ast.AsyncFor)):
         value = eval_expr(statement.iter, env, ctx)
-        _bind_target(statement.target, value, env, statement, "for iteration")
+        _bind_target(statement.target, value, env, statement, "for iteration", ctx=ctx)
+        if ctx.calls is not None:
+            ctx.calls.bind_references(statement.target, statement.iter, env, ctx)
     elif node.kind == "withenter" and isinstance(statement, ast.withitem):
         value = eval_expr(statement.context_expr, env, ctx)
         if statement.optional_vars is not None:
@@ -878,7 +964,15 @@ def transfer_node(node, env: Env, ctx: TransferContext) -> Env:
                 dotted = _node_name(statement.context_expr.func)
             if dotted and is_clean_context_call(dotted):
                 value = CLEAN
-            _bind_target(statement.optional_vars, value, env, statement, "with entry")
+            _bind_target(
+                statement.optional_vars,
+                value,
+                env,
+                statement,
+                "with entry",
+                expression=statement.context_expr,
+                ctx=ctx,
+            )
     elif node.kind == "exceptbind" and isinstance(statement, ast.ExceptHandler):
         if statement.name:
             value = CLEAN
@@ -898,9 +992,31 @@ def transfer_node(node, env: Env, ctx: TransferContext) -> Env:
                                 if dotted and ctx.specs.match_source(dotted, "call", ctx):
                                     value = join(value, eval_expr(call, env, ctx))
             env[statement.name] = value
+    elif isinstance(statement, ast.match_case):
+        subject = getattr(node, "subject", None)
+        if subject is not None:
+            value = eval_expr(subject, env, ctx)
+            for name in sorted(_pattern_names(statement.pattern)):
+                _clear_descendants(env, name)
+                env[name] = _record_hop(value, statement.pattern, name, "match capture")
+        if statement.guard is not None:
+            eval_expr(statement.guard, env, ctx)
+    elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if ctx.calls is not None:
+            ctx.calls.define(statement, env)
     else:
         _eval_side_effects(statement, env, ctx)
     return env
+
+
+def _pattern_names(pattern: ast.AST) -> Set[str]:
+    names = set()
+    for node in ast.walk(pattern):
+        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+    return names
 
 
 def _eval_target_value(target: ast.AST, env: Env, ctx: TransferContext) -> Taint:
@@ -934,26 +1050,60 @@ def _statement_expressions(node: ast.AST) -> Iterable[ast.expr]:
             yield node.cause
 
 
-def _walk_calls(node: ast.AST, env: Env, ctx: TransferContext) -> Iterable[ast.Call]:
-    if isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+def walk_calls(
+    node: Optional[ast.AST], env: Env, ctx: TransferContext
+) -> Iterable[Tuple[ast.Call, Env]]:
+    """Yield the calls one CFG node runs, with the environment each call sees.
+
+    The environment is updated by named expressions, so callers must pass a copy.
+    """
+    if node is None or isinstance(
+        node,
+        (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler),
+    ):
+        return
+    # Loop and case bodies have their own CFG nodes.
+    if isinstance(node, (ast.For, ast.AsyncFor)):
+        yield from walk_calls(node.iter, env, ctx)
+        return
+    if isinstance(node, ast.match_case):
+        yield from walk_calls(node.guard, env, ctx)
+        return
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+        local_env = dict(env)
+        for generator in node.generators:
+            yield from walk_calls(generator.iter, local_env, ctx)
+            taint = eval_expr(generator.iter, local_env, ctx)
+            _bind_target(
+                generator.target, taint, local_env, generator, "comprehension iteration", ctx=ctx
+            )
+            for condition in generator.ifs:
+                yield from walk_calls(condition, local_env, ctx)
+        results = (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,)
+        for result in results:
+            yield from walk_calls(result, local_env, ctx)
         return
     if isinstance(node, ast.NamedExpr):
-        yield from _walk_calls(node.value, env, ctx)
+        yield from walk_calls(node.value, env, ctx)
         eval_expr(node, env, ctx)
         return
-    if isinstance(node, ast.Call):
-        for child in ast.iter_child_nodes(node):
-            yield from _walk_calls(child, env, ctx)
-        yield node
-        return
     for child in ast.iter_child_nodes(node):
-        yield from _walk_calls(child, env, ctx)
+        yield from walk_calls(child, env, ctx)
+    if isinstance(node, ast.Call):
+        yield node, env
+        if ctx.calls is not None:
+            for callback in ctx.calls.callbacks(node, env, ctx):
+                yield callback, env
+
+
+def _is_database_name(dotted: str) -> bool:
+    words = _NAME_WORD.findall(dotted.rpartition(".")[2])
+    return any(word.lower() in _DATABASE_RECEIVER_WORDS for word in words)
 
 
 def _has_sql_evidence(spec: SinkSpec, call: ast.Call) -> bool:
     """Check for a database-like receiver name or literal SQL text."""
-    receiver = _chained_name(call.func).rpartition(".")[0].rpartition(".")[2]
-    if any(word.lower() in _DATABASE_RECEIVER_WORDS for word in _NAME_WORD.findall(receiver)):
+    if _is_database_name(_chained_name(call.func).rpartition(".")[0]):
         return True
     return any(
         isinstance(node, ast.Constant)
@@ -1019,13 +1169,13 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
     for block_id in sorted(cfg.blocks):
         env = dict(entry_envs.get(block_id, {}))
         for node in cfg.blocks[block_id].nodes:
-            for call in _walk_calls(node.ast, env, ctx):
+            for call, call_env in walk_calls(node.ast, dict(env), ctx):
                 matched = match_call_sink(call, ctx)
                 if matched is not None:
                     spec, sink_name = matched
                     taint = CLEAN
                     for argument in _selected_arguments(spec, call):
-                        taint = join(taint, eval_expr(argument, env, ctx))
+                        taint = join(taint, eval_expr(argument, dict(call_env), ctx))
                     hits = tuple(
                         item
                         for item in is_hit(taint, spec.kind)
@@ -1039,7 +1189,7 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
                             findings,
                             RawFinding(spec.id, spec, call, (item,), trace),
                         )
-                for finding in _summary_call_findings(call, env, ctx):
+                for finding in _summary_call_findings(call, call_env, ctx):
                     _merge_finding(findings, finding)
             transfer_node(node, env, ctx)
     return sorted(
@@ -1054,12 +1204,20 @@ def collect_findings(cfg, entry_envs, ctx: TransferContext) -> List[RawFinding]:
 
 
 def _summary_call_findings(call: ast.Call, env: Env, ctx: TransferContext) -> List[RawFinding]:
-    if ctx.summary_resolver is None:
+    if ctx.calls is None:
         return []
-    summary = ctx.summary_resolver(call)
-    if summary is None:
-        return []
-    mapped = map_summary_arguments(call, summary, env, ctx)
+    return [
+        finding
+        for applied in ctx.calls.applied(call, dict(env), ctx)
+        for finding in _applied_findings(call, applied, ctx)
+    ]
+
+
+def _applied_findings(
+    call: ast.Call, applied: AppliedCall, ctx: TransferContext
+) -> List[RawFinding]:
+    summary = applied.summary
+    mapped = applied.mapped
     findings = []
     call_line = getattr(call, "lineno", 0)
     call_col = getattr(call, "col_offset", 0)
