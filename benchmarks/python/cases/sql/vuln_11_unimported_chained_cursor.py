@@ -1,4 +1,4 @@
-# expect: py.sql.execute.inferred@5
+# expect: py.sql.execute@5
 # scope: intra
 from flask import request
 from myapp.db import get_cursor

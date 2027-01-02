@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-CODE-INJECTION@6
+# expect: py.eval@6
 # scope: inter-function
 def identity(value):
     return value

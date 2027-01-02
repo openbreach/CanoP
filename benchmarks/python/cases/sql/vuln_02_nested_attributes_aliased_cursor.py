@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-SQL-INJECTION@12
+# expect: py.sql.execute@12
 # scope: inter-function
 import sqlite3
 class Payload:

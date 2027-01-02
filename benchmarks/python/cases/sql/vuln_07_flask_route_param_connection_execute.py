@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-SQL-INJECTION@8
+# expect: py.sql.execute@8
 # scope: intra
 import sqlite3
 from flask import Flask

@@ -4,8 +4,15 @@ from collections import Counter
 from pathlib import Path
 
 from benchmarks.python.mutate import KNOWN_FAILURES, run
-from benchmarks.python.run import Case, EngineRun, load_cases, measure, measure_scopes
-from canop.taint.engine import _LEGACY_RULE_IDS, TaintEngine
+from benchmarks.python.run import (
+    Case,
+    EngineRun,
+    load_cases,
+    measure,
+    measure_scopes,
+    repeated_cases,
+)
+from canop.taint.engine import TaintEngine
 
 
 class PythonBenchmarkTests(unittest.TestCase):
@@ -52,10 +59,22 @@ class PythonBenchmarkTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "scope"):
                 load_cases(root)
 
+    def test_cases_do_not_repeat_each_other(self):
+        self.assertEqual(repeated_cases(load_cases()), [])
+
+    def test_every_kind_has_vulnerable_and_safe_cases(self):
+        specs = TaintEngine().specs
+        assert specs is not None
+        cases = load_cases()
+        kinds = {spec.kind for spec in specs.sinks}
+
+        self.assertEqual({case.kind for case in cases if case.expected_rule}, kinds)
+        self.assertEqual({case.kind for case in cases if not case.expected_rule}, kinds)
+
     def test_expected_rules_exist(self):
         specs = TaintEngine().specs
         assert specs is not None
-        known = {spec.id for spec in specs.sinks} | set(_LEGACY_RULE_IDS.values())
+        known = {spec.id for spec in specs.sinks}
 
         expected = {case.expected_rule for case in load_cases() if case.expected_rule}
 

@@ -29,7 +29,7 @@ class FunctionSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]["rule_id"], "CANOP-TAINT-CODE-INJECTION")
+        self.assertEqual(findings[0]["rule_id"], "py.eval")
 
     def test_helper_sanitizer_is_preserved_and_kind_specific(self):
         correct = self.analyze(
@@ -49,7 +49,7 @@ class FunctionSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(correct, [])
-        self.assertEqual([item["rule_id"] for item in wrong], ["CANOP-TAINT-CODE-INJECTION"])
+        self.assertEqual([item["rule_id"] for item in wrong], ["py.eval"])
 
     def test_helper_sink_is_reported_at_call_site_with_helper_sink_trace(self):
         source = (
@@ -155,7 +155,7 @@ class FunctionSummaryTests(unittest.TestCase):
         self.assertEqual(len(findings), 2)
         self.assertEqual(
             [item["rule_id"] for item in findings],
-            ["CANOP-TAINT-CODE-INJECTION"] * 2,
+            ["py.eval"] * 2,
         )
 
     def test_keyword_arguments_and_default_values(self):
@@ -254,7 +254,7 @@ class FunctionSummaryTests(unittest.TestCase):
                 "    cursor.execute(value)\n"
                 "def handler(cursor):\n"
                 "    helper(cursor, input())\n",
-                "CANOP-TAINT-SQL-INJECTION",
+                "py.sql.execute",
             ),
             (
                 "import os\n"
@@ -262,7 +262,7 @@ class FunctionSummaryTests(unittest.TestCase):
                 "    os.system(value)\n"
                 "def handler():\n"
                 "    helper(input())\n",
-                "CANOP-TAINT-COMMAND-INJECTION",
+                "py.system",
             ),
             (
                 "def helper(value):\n    open(value)\ndef handler():\n    helper(input())\n",

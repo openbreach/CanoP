@@ -42,6 +42,17 @@ sources:
   - {id: django.meta.get, kind: call, name: request.META.get, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
   - {id: django.files, kind: attr, name: request.FILES, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
   - {id: django.files.get, kind: call, name: request.FILES.get, label: HTTP_REQUEST, confidence: HIGH, requires_param: request}
+  # Class-based views. Each name also covers its methods, such as self.request.GET.get().
+  - {id: django.view.get, kind: attr, name: self.request.GET, label: HTTP_REQUEST, confidence: HIGH, requires_import: [django, rest_framework]}
+  - {id: django.view.post, kind: attr, name: self.request.POST, label: HTTP_REQUEST, confidence: HIGH, requires_import: [django, rest_framework]}
+  - {id: django.view.body, kind: attr, name: self.request.body, label: HTTP_REQUEST, confidence: HIGH, requires_import: [django, rest_framework]}
+  - {id: django.view.cookies, kind: attr, name: self.request.COOKIES, label: HTTP_REQUEST, confidence: HIGH, requires_import: [django, rest_framework]}
+  - {id: django.view.meta, kind: attr, name: self.request.META, label: HTTP_REQUEST, confidence: HIGH, requires_import: [django, rest_framework]}
+  - {id: django.view.files, kind: attr, name: self.request.FILES, label: HTTP_REQUEST, confidence: HIGH, requires_import: [django, rest_framework]}
+  - {id: rest_framework.view.data, kind: attr, name: self.request.data, label: HTTP_REQUEST, confidence: HIGH, requires_import: [rest_framework]}
+  - {id: rest_framework.view.query_params, kind: attr, name: self.request.query_params, label: HTTP_REQUEST, confidence: HIGH, requires_import: [rest_framework]}
+  # Parts of the URL. Their type is set in another file, so they may be numbers.
+  - {id: django.view.kwargs, kind: attr, name: self.kwargs, label: URL_PARAMETER, confidence: MEDIUM, requires_import: [django, rest_framework]}
   - {id: py.environ, kind: attr, name: os.environ, label: ENVIRONMENT, confidence: LOW, modes: [deep], requires_import: [os]}
   - {id: py.getenv, kind: call, name: os.getenv, label: ENVIRONMENT, confidence: LOW, modes: [deep], requires_import: [os]}
   - {id: http.requests.get, kind: call, name: requests.get, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [requests]}
@@ -61,3 +72,6 @@ sources:
   - {id: http.httpx.options, kind: call, name: httpx.options, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
   - {id: http.httpx.request, kind: call, name: httpx.request, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [httpx]}
   - {id: http.urllib.urlopen, kind: call, name: urllib.request.urlopen, label: HTTP_RESPONSE, confidence: LOW, modes: [deep], requires_import: [urllib.request]}
+  # Options are usually chosen by the person who runs the script.
+  - {id: py.argparse.parse_args, kind: call, name: "*.parse_args", label: CLI_OPTION, confidence: LOW, modes: [deep], requires_import: [argparse]}
+  - {id: py.argparse.parse_known_args, kind: call, name: "*.parse_known_args", label: CLI_OPTION, confidence: LOW, modes: [deep], requires_import: [argparse]}

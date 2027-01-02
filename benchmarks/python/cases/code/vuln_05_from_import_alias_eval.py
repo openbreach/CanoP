@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-CODE-INJECTION@5
+# expect: py.eval@5
 # scope: intra
 from sys import argv as args
 payload = args[1]

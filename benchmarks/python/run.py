@@ -221,14 +221,19 @@ def measure_scopes(cases: list[Case], run: EngineRun) -> dict[str, Metrics]:
     }
 
 
-def distinct_sources(cases: list[Case]) -> int:
-    """Count cases that differ in more than their name."""
-    return len(
-        {
-            tuple(path.read_text(encoding="utf-8") for path in (case.path, *case.helpers))
-            for case in cases
-        }
-    )
+def repeated_cases(cases: list[Case]) -> list[Path]:
+    """Return cases whose code another case already contains."""
+    seen = set()
+    repeated = []
+    for case in cases:
+        code = tuple(
+            path.read_text(encoding="utf-8").split("\n", 2)[-1]
+            for path in (case.path, *case.helpers)
+        )
+        if code in seen:
+            repeated.append(case.path)
+        seen.add(code)
+    return repeated
 
 
 def _overall(metrics: Iterable[Metrics]) -> Metrics:
@@ -314,8 +319,6 @@ def render_results(cases: list[Case], runs: list[EngineRun], scale_runs: list[En
         f"- Platform: `{platform.system()} {platform.release()} ({platform.machine()})`",
         f"- Corpus: {len(cases)} labeled cases ({vulnerable_cases} vulnerable, "
         f"{safe_cases} safe; {safe_cases / len(cases):.1%} safe), {loc:,} LOC",
-        f"- Distinct sources: {distinct_sources(vulnerable)} vulnerable, "
-        f"{distinct_sources(safe)} safe. The rest repeat another case under a different name.",
         "- Hand-written regression corpus; not a real-world app benchmark.",
         "",
         "`legacy` and `v2` are single taint engines. `cli` is `canop scan` with default "
@@ -387,7 +390,7 @@ def render_results(cases: list[Case], runs: list[EngineRun], scale_runs: list[En
             "",
             "## Limits of this benchmark",
             "",
-            f"- Labeled-corpus thresholds (>=150 cases, >=40% safe): "
+            f"- Labeled-corpus thresholds (>=150 different cases, >=40% safe): "
             f"**{'pass' if len(cases) >= 150 and safe_cases / len(cases) >= 0.4 else 'not met'}** "
             f"({len(cases)} cases; {safe_cases / len(cases):.1%} safe).",
             "",
@@ -435,6 +438,9 @@ def main() -> int:
     try:
         cases = load_cases()
         if args.check_v2:
+            repeated = repeated_cases(cases)
+            if repeated:
+                raise ValueError(f"Cases repeat others: {', '.join(map(str, repeated))}")
             if len(cases) < 150:
                 raise ValueError(
                     f"Benchmark requires at least 150 labeled cases; found {len(cases)}"

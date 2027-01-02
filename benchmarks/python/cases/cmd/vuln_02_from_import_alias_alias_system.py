@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-COMMAND-INJECTION@6
+# expect: py.system@6
 # scope: intra
 import os as operating_system
 from sys import argv as args

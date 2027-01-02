@@ -1,9 +1,9 @@
 name: Boundary check
 
+# Called by ci.yml, so that the required ci-pass check includes it.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read

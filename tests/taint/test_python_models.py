@@ -13,15 +13,27 @@ class PythonModelsTests(unittest.TestCase):
             return TaintEngine(mode).analyze_files(root)
 
     def test_flask_route_url_variable_and_blueprint_route(self):
-        cases = (
-            "from flask import Flask\napp = Flask(__name__)\n"
-            "@app.route('/item/<id>')\ndef item(id):\n    eval(id)\n",
-            "from flask import Blueprint\nbp = Blueprint('bp', __name__)\n"
-            "@bp.route('/item/<int:item_id>')\ndef item(item_id):\n    eval(item_id)\n",
+        source = (
+            "from flask import Blueprint, Flask\napp = Flask(__name__)\n"
+            "bp = Blueprint('bp', __name__)\n"
+            "@{}('/item/<{}>')\ndef item(value):\n    eval(value)\n"
         )
-        for source in cases:
-            with self.subTest(source=source):
-                self.assertEqual(len(self.analyze(source)), 1)
+        for decorator in ("app.route", "bp.route", "app.get"):
+            for variable, count in (
+                ("value", 1),
+                ("string:value", 1),
+                ("string(length=2):value", 1),
+                ("path:value", 1),
+                # Flask only accepts numbers, UUIDs, and listed values here.
+                ("int:value", 0),
+                ("int(min=1):value", 0),
+                ("float:value", 0),
+                ("uuid:value", 0),
+                ("any(a, b):value", 0),
+            ):
+                with self.subTest(decorator=decorator, variable=variable):
+                    findings = self.analyze(source.format(decorator, variable))
+                    self.assertEqual(len(findings), count)
 
     def test_flask_route_without_url_variable_is_safe(self):
         source = (

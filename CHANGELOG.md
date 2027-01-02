@@ -5,7 +5,9 @@ All notable changes to CanoP are documented here.
 ## Unreleased
 
 - Removed the optional Semgrep integration. CanoP now relies only on its own engine.
-- Removed all 646 bundled pattern rules. JavaScript and TypeScript scanning, and checks for hardcoded secrets, weak cryptography, and insecure configuration, are no longer available.
+- Removed all 646 bundled pattern rules, and with them JavaScript and TypeScript scanning. Secrets, weak cryptography, and insecure settings in Python are now found by the new checks listed below.
+- CanoP now needs Python 3.11 or newer. Version 0.3.5 also worked on Python 3.8 to 3.10.
+- Removed the workflow that published the package when a version was tagged.
 - Made the v2 taint engine the default. The older engine remains available with `--taint-engine legacy`.
 - The v2 engine now reports SQL injection in files that do not import a database library, at medium confidence, and through chained calls such as `get_cursor().execute(...)`.
 - The v2 engine no longer reports values that SQLAlchemy binds as parameters, such as `filter_by(name=value)`.
@@ -33,6 +35,36 @@ All notable changes to CanoP are documented here.
 - Added `TIERS.md`, which explains what is free and what is planned for a paid version.
 - Added a language support table, a known limitations page, and a code of conduct.
 - CanoP now scans Python files only, and warns instead of reporting success when no Python files or checks were run.
+
+Settings and exit codes:
+
+- `.canop.yml` now works. It was documented and created by `canop init`, but never read. If a project already has this file, `canop scan` can now exit with code 1 because of its limits.
+- A scan that cannot run now exits with code 2 instead of 0. This also applies if `--fail-on`, `--min-score`, or a limit in `.canop.yml` is used and no Python file could be analyzed.
+- A scan that analyzed nothing no longer gets a score of 100. `security_score` and `security_grade` are `null` in JSON.
+- `canop scan` accepts a single file.
+- `--changed` no longer crashes in a folder without Git or without commits, finds changed files when scanning a subfolder, and works with the legacy engine on Windows.
+- `.canopignore` now follows `.gitignore` rules, including `!`, `/` at the start, and `**`. Some patterns match differently than before; for example, `docs` now ignores the whole folder, and `src/*.py` no longer matches subfolders.
+- All engines and the file count now use the same list of files. Virtual environments are recognized by any name, and folders called `env`, `bin`, `obj`, `target`, and `vendor` are scanned and counted unless they are ignored.
+- Files that are too large or cannot be parsed are counted as "Not analyzed", and listed by `--verbose` and in JSON.
+- Files with a byte order mark or a declared encoding are no longer skipped.
+- The summary shows the severity of hidden findings, and `--fail-on` warns when it did not count some of them.
+- `--limit` applies to traces and fix recommendations too, and must be at least 1.
+- `--verbose` shows the engine and settings, also for the legacy engine.
+
+Reports:
+
+- Findings are now named after the rule in `canop/rules/`, as in `py.system` or `py.sql.execute`. The names `CANOP-TAINT-CODE-INJECTION`, `CANOP-TAINT-COMMAND-INJECTION`, and `CANOP-TAINT-SQL-INJECTION` are gone. The same call has the same name in every engine.
+- The legacy engine no longer labels code injection as SQL injection, respects ignore comments, and reports where data comes from, including in SARIF `codeFlows`.
+- Removed the JSON fields `rules_loaded`, `category_count`, and `prescription`, which were always empty.
+
+Detection:
+
+- Arguments passed by name are now recognized, as in `requests.get(url=value)` or `subprocess.run(args=value, shell=True)`.
+- Added `subprocess.getoutput`, `asyncio` subprocesses, `os.exec*` and `os.spawn*`, `aiohttp`, `httpx.stream`, the destination of `shutil` copies, and redirect and file responses in Django, FastAPI, and Starlette.
+- Fixed `requests.request` and `httpx.request`, which looked at the method instead of the URL.
+- Added `self.request` and `self.kwargs` in Django views, URL parameters of Django views, and keyword-only parameters of FastAPI routes.
+- `--taint-mode deep` now treats `argparse` options as untrusted.
+- Reduced false alarms: `.get()` on dictionaries and caches, `.run()` on unrelated objects, `<int:id>` in Flask routes, `@mock.patch`, choices between fixed values, enum and optional number parameters, hashes used as file names, and paths after a trusted address.
 
 ## 0.3.5 - 2026-11-23
 

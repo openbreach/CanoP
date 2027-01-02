@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-CODE-INJECTION@5
+# expect: py.exec@5
 # scope: intra
 def view(request):
     payload = request.GET.get('q')

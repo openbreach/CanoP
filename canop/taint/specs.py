@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import AbstractSet, Dict, FrozenSet, List, Optional, Protocol, Tuple, Union
+from typing import AbstractSet, Dict, FrozenSet, Iterator, List, Optional, Protocol, Tuple, Union
 
 
 class SpecContext(Protocol):
@@ -44,7 +44,7 @@ class SinkSpec:
     requires_import: Tuple[str, ...] = ()
     condition: Optional[str] = None
     confidence: str = "HIGH"
-    keyword: Optional[str] = None
+    keywords: Tuple[str, ...] = ()  # Names the argument can be passed by.
 
 
 @dataclass(frozen=True)
@@ -70,6 +70,7 @@ _CLEAN_METHODS = frozenset(
         "isupper",
         "islower",
         "__contains__",
+        "hexdigest",
     }
 )
 _SINK_KINDS = frozenset(
@@ -78,7 +79,7 @@ _SINK_KINDS = frozenset(
 _SEVERITIES = frozenset({"CRITICAL", "HIGH", "MEDIUM", "LOW"})
 _CONFIDENCES = frozenset({"HIGH", "MEDIUM", "LOW"})
 _MODES = frozenset({"balanced", "deep"})
-_WILDCARD_SINK = re.compile(r"^\*\.[A-Za-z_][A-Za-z0-9_]*$")
+_WILDCARD = re.compile(r"^\*\.[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _resolve(dotted: str, ctx: SpecContext) -> str:
@@ -169,6 +170,12 @@ def _string_list(
     return normalized
 
 
+def _keywords(entry: dict, path: Path, index: int) -> Tuple[str, ...]:
+    if isinstance(entry.get("keyword"), list):
+        return _string_list(entry, "keyword", path, index, required=True)
+    return (_required_string(entry, "keyword", path, index),) if "keyword" in entry else ()
+
+
 def _validate_entries(entries: list, path: Path) -> Tuple[dict, ...]:
     result = []
     for index, entry in enumerate(entries, 1):
@@ -231,9 +238,13 @@ class TaintSpecs:
                 raise TaintSpecError(
                     f"{source_path}: invalid confidence {confidence!r} in entry {index}"
                 )
-            if "*" in name:
+            requires_import = _string_list(entry, "requires_import", source_path, index)
+            if "*" in name and (
+                kind != "call" or not _WILDCARD.fullmatch(name) or not requires_import
+            ):
                 raise TaintSpecError(
-                    f"{source_path}: wildcard sources are not allowed in entry {index}"
+                    f"{source_path}: wildcard sources must be calls that use '*.name' and "
+                    f"specify 'requires_import' in entry {index}"
                 )
             raw_modes = _string_list(entry, "modes", source_path, index)
             if any(item not in _MODES for item in raw_modes):
@@ -257,7 +268,7 @@ class TaintSpecs:
                     label=label,
                     confidence=confidence,
                     requires_param=requires_param,
-                    requires_import=_string_list(entry, "requires_import", source_path, index),
+                    requires_import=requires_import,
                     modes=frozenset(raw_modes),
                 )
             )
@@ -313,7 +324,7 @@ class TaintSpecs:
             requires_import = _string_list(entry, "requires_import", sink_path, index)
             condition = entry.get("condition")
             if "*" in name and (
-                not _WILDCARD_SINK.fullmatch(name) or not (requires_import or condition)
+                not _WILDCARD.fullmatch(name) or not (requires_import or condition)
             ):
                 raise TaintSpecError(
                     f"{sink_path}: wildcard sinks must use '*.name' and "
@@ -341,11 +352,7 @@ class TaintSpecs:
                     requires_import=requires_import,
                     condition=condition,
                     confidence=confidence,
-                    keyword=(
-                        _required_string(entry, "keyword", sink_path, index)
-                        if "keyword" in entry
-                        else None
-                    ),
+                    keywords=_keywords(entry, sink_path, index),
                 )
             )
 
@@ -419,7 +426,12 @@ class TaintSpecs:
 
     def match_source(self, dotted: str, kind: str, ctx: SpecContext) -> Optional[SourceSpec]:
         canonical = _resolve(dotted, ctx)
-        for spec in self._sources_by_name.get((canonical, kind), ()):
+        names = [canonical]
+        if kind == "call" and "." in canonical:
+            names.append("*." + canonical.rpartition(".")[2])
+        for spec in (
+            item for name in names for item in self._sources_by_name.get((name, kind), ())
+        ):
             if _is_shadowed(dotted, ctx) and dotted.partition(".")[0] != spec.requires_param:
                 continue
             if spec.requires_param and spec.requires_param not in ctx.params:
@@ -429,18 +441,18 @@ class TaintSpecs:
             return spec
         return None
 
-    def match_sink(self, dotted: str, ctx: SpecContext) -> Optional[SinkSpec]:
+    def match_sinks(self, dotted: str, ctx: SpecContext) -> Iterator[SinkSpec]:
+        """Yield the sinks a name may be. Their conditions have not been checked."""
         canonical = _resolve(dotted, ctx)
         if _is_shadowed(dotted, ctx):
-            return None
+            return
         for spec in self._sinks_by_method.get(canonical.rpartition(".")[2], ()):
             if "*" in spec.name:
                 matches = canonical.endswith(spec.name[1:])
             else:
                 matches = canonical == spec.name
             if matches and _has_required_import(ctx, spec.requires_import):
-                return spec
-        return None
+                yield spec
 
     def match_sanitizer(self, dotted: str) -> Optional[SanitizerSpec]:
         return self._sanitizers_by_name.get(dotted)

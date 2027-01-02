@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-COMMAND-INJECTION@8
+# expect: py.system@8
 # scope: intra
 import os
 from flask import Flask

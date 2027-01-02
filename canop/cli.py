@@ -2,29 +2,38 @@ import io
 import json
 import os
 import sys
+from pathlib import Path
+from typing import List, Optional, Union
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 from rich.text import Text
 
-from canop.scanner import export_sarif, run_scan
+from canop import __version__
+from canop.config import CONFIG_NAME, GRADES, Config, load_config
+from canop.files import scan_root
+from canop.scanner import SEVERITIES, export_sarif, run_scan
 
 console = Console()
+
+_EXIT_LIMIT_FAILED = 1
+_EXIT_SCAN_FAILED = 2
 
 
 @click.group(
     invoke_without_command=True,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
-@click.version_option(version="0.3.5", prog_name="canop")
+@click.version_option(version=__version__, prog_name="canop")
 @click.pass_context
 def cli(ctx):
-    """CanoP — AI Code Security Scanner
+    """CanoP: a local security scanner for AI-generated Python code
 
-    Scan your code for security vulnerabilities.
+    It finds injection flaws, secrets, weak cryptography, and insecure settings.
 
     \b
     Quick start:
@@ -36,12 +45,20 @@ def cli(ctx):
     Taint modes:
       fast      Only check for secrets, weak crypto, and insecure settings
       balanced  Run Python taint analysis (default)
-      deep      Run the extended Python taint analysis
+      deep      Also report less certain problems (v2 engine only)
 
+    \b
     Taint engines:
-      v2        Use the CFG-based analyzer (default)
-      legacy    Use the older Python taint analyzer
+      v2        Use the current analyzer (default)
+      legacy    Use the older, less accurate analyzer, which only finds
+                code, command, and SQL injection
       both      Run both analyzers and prefer v2 traces for duplicates
+
+    \b
+    Exit codes:
+      0  The scan finished and no limit failed
+      1  A limit failed: --fail-on, --min-score, or one set in .canop.yml
+      2  The scan could not run, or there was nothing to check the limits on
     """
     # Consoles and NUL on Windows may not support every character Rich prints.
     for stream in (sys.stdout, sys.stderr):
@@ -69,7 +86,7 @@ def cli(ctx):
 )
 @click.option(
     "--min-score",
-    type=int,
+    type=click.IntRange(0, 100),
     default=None,
     help="Exit with code 1 if security score is below this threshold (for CI/CD)",
 )
@@ -84,13 +101,14 @@ def cli(ctx):
     "show_all",
     is_flag=True,
     default=False,
-    help="Show all findings without capping output",
+    help="Show all findings in the terminal",
 )
 @click.option(
     "--limit",
-    type=int,
+    type=click.IntRange(min=1),
     default=50,
-    help="Maximum number of findings to display in table (default: 50)",
+    show_default=True,
+    help="Maximum number of findings to show in the terminal; reports contain all of them",
 )
 @click.option(
     "--taint-mode",
@@ -118,7 +136,10 @@ def cli(ctx):
     help="Hide findings below this confidence (default: medium, or low in deep mode)",
 )
 @click.option(
-    "--verbose", is_flag=True, default=False, help="Show framework and analysis diagnostics"
+    "--verbose",
+    is_flag=True,
+    default=False,
+    help="Show the engine, settings, and files that could not be analyzed",
 )
 def scan(
     path,
@@ -135,17 +156,22 @@ def scan(
     min_confidence,
     verbose,
 ):
-    """Scan a directory of Python code for security vulnerabilities"""
+    """Scan a folder or Python file for security vulnerabilities.
+
+    Limits and ignored files can also be set in .canop.yml. Options given here replace
+    the matching limit: --fail-on replaces fail_on, and --min-score replaces min_grade.
+    """
 
     min_confidence = min_confidence or ("low" if taint_mode == "deep" else "medium")
     try:
+        config = load_config(scan_root(Path(path))[0])
         if changed:
             console.print(
-                f"\n[bold cyan]> Scanning changed files in [white]{os.path.abspath(path)}[/white]...[/bold cyan]\n"
+                f"\n[bold cyan]> Scanning changed files in [white]{escape(os.path.abspath(path))}[/white]...[/bold cyan]\n"
             )
         else:
             console.print(
-                f"\n[bold cyan]> Scanning [white]{os.path.abspath(path)}[/white]...[/bold cyan]\n"
+                f"\n[bold cyan]> Scanning [white]{escape(os.path.abspath(path))}[/white]...[/bold cyan]\n"
             )
 
         # Run with progress spinner
@@ -172,8 +198,9 @@ def scan(
 
         findings = results["findings"]
         sev = results["severity_counts"]
-        grade = results.get("security_grade", "A+")
-        score = results.get("security_score", 100)
+        grade = results["security_grade"]
+        score = results["security_score"]
+        shown = findings if show_all else findings[:limit]
 
         # ── Security Score banner ──────────────────────────────────
         grade_colors = {
@@ -188,8 +215,11 @@ def scan(
 
         score_text = Text()
         score_text.append("  SECURITY SCORE\n\n", style="bold white")
-        score_text.append(f"  {grade}", style=f"{grade_color}")
-        score_text.append(f"  {score}/100\n", style="dim")
+        if grade is None:
+            score_text.append("  None, nothing was scanned\n", style="yellow")
+        else:
+            score_text.append(f"  {grade}", style=f"{grade_color}")
+            score_text.append(f"  {score}/100\n", style="dim")
 
         grade_border = (
             "green"
@@ -197,7 +227,7 @@ def scan(
             else "cyan"
             if grade == "B"
             else "yellow"
-            if grade == "C"
+            if grade in ("C", None)
             else "red"
         )
         console.print(Panel(score_text, border_style=grade_border, width=30))
@@ -206,29 +236,39 @@ def scan(
         summary_text = Text()
         summary_text.append(f"Files scanned : {results['files_scanned']}\n")
         summary_text.append(f"Lines scanned : {results['lines_scanned']:,}\n")
-        rule_count = results.get("rules_loaded", 0)
-        category_count = results.get("category_count", 0)
-        if rule_count:
-            summary_text.append(
-                f"Rules loaded  : {rule_count} patterns across {category_count} categories\n"
-            )
         summary_text.append(f"Duration      : {results['duration_ms']}ms\n")
         summary_text.append(f"Findings      : {len(findings)}\n")
         if results["hidden_findings"]:
+            counts = ", ".join(
+                f"{count} {severity}"
+                for severity, count in results["hidden_severity_counts"].items()
+                if count
+            )
             summary_text.append(
                 f"Hidden        : {results['hidden_findings']} below {min_confidence} "
-                "confidence (--min-confidence low)\n"
+                f"confidence: {counts} (--min-confidence low)\n"
             )
-        if verbose and taint_engine in {"v2", "both"}:
+        if results["files_not_analyzed"]:
+            hint = "" if verbose else " (--verbose lists them)"
             summary_text.append(
-                f"Framework handlers detected: {results.get('framework_handler_count', 0)}\n"
+                f"Not analyzed  : {_number(results['files_not_analyzed'], 'file')}{hint}\n",
+                style="yellow",
             )
-        if results.get("files_skipped_ignore", 0) > 0:
+        if results["files_skipped_ignore"]:
             summary_text.append(
-                f"Ignored       : {results['files_skipped_ignore']} files (.canopignore)\n"
+                f"Ignored       : {_number(results['files_skipped_ignore'], 'file')} "
+                f"(.canopignore or {CONFIG_NAME})\n"
             )
         if results.get("changed_only"):
             summary_text.append("Mode          : changed files only (git diff)\n")
+        if verbose:
+            summary_text.append(f"Engine        : {results['engine']}, {taint_mode} mode\n")
+            if "v2" in results["engine"]:
+                summary_text.append(
+                    f"Framework handlers detected: {results['framework_handler_count']}\n"
+                )
+            used = f"from {CONFIG_NAME}" if config != Config() else f"default (no {CONFIG_NAME})"
+            summary_text.append(f"Settings      : {used}\n")
         summary_text.append("\n")
 
         color_map = {
@@ -249,6 +289,12 @@ def scan(
                 summary_text, title=f"[bold]Scan {results['scan_id']}[/bold]", border_style="cyan"
             )
         )
+
+        if verbose:
+            for item in results["files_not_analyzed"]:
+                console.print(
+                    f"[yellow]Not analyzed: {escape(item['path'])} ({escape(item['reason'])})[/yellow]"
+                )
 
         # ── Detailed findings table ────────────────────────────────
         # ── Category display names ────────────────────────────────
@@ -285,28 +331,26 @@ def scan(
             table.add_column("Line", justify="right", width=5)
             table.add_column("Description", max_width=50)
 
-            for i, f in enumerate(findings, 1):
+            for i, f in enumerate(shown, 1):
                 sev_style = color_map.get(f["severity"], "white")
                 attack_label = _CATEGORY_LABELS.get(f.get("category", ""), f["rule_id"])
                 table.add_row(
                     str(i),
                     f"[{sev_style}]{f['severity']}[/{sev_style}]",
                     f"{attack_label}\n[dim]{f['rule_id']}[/dim]",
-                    f["path"],
+                    escape(f["path"]),
                     str(f["line"]),
-                    f["message"],
+                    escape(f["message"]),
                 )
-                if not show_all and i >= limit:
-                    break
 
             console.print(table)
 
-            if not show_all and len(findings) > limit:
-                console.print(f"[dim]  ... and {len(findings) - limit} more findings[/dim]\n")
+            if len(findings) > len(shown):
+                console.print(
+                    f"[dim]  ... and {_number(len(findings) - len(shown), 'more finding')} (--all)[/dim]\n"
+                )
 
-            for index, finding in enumerate(findings, 1):
-                if finding.get("engine") != "taint-v2" or not finding.get("trace"):
-                    continue
+            for index, finding in enumerate(shown, 1):
                 for step_index, step in enumerate(finding["trace"]):
                     prefix = f"Trace #{index}: source -> sink | " if step_index == 0 else "  "
                     location = (
@@ -323,21 +367,21 @@ def scan(
                         content = content[: console.width - 4] + "..."
                     console.print(Text(content, no_wrap=True))
 
-            # Show fix hints for ALL findings (deduplicated by rule)
-            if findings:
-                console.print("\n[bold yellow]Fix Recommendations:[/bold yellow]")
-                shown_rules = set()
-                for f in findings:
-                    if f["rule_id"] not in shown_rules and f.get("fix_hint"):
-                        sev = f["severity"]
-                        sev_color = color_map.get(sev, "white")
-                        attack_label = _CATEGORY_LABELS.get(f.get("category", ""), f["rule_id"])
-                        console.print(
-                            f"  [{sev_color}]{sev}[/{sev_color}] [cyan]{attack_label}[/cyan] [dim]({f['rule_id']})[/dim]: {f['fix_hint']}"
-                        )
-                        shown_rules.add(f["rule_id"])
+            # One hint for each rule in the table
+            console.print("\n[bold yellow]Fix Recommendations:[/bold yellow]")
+            shown_rules = set()
+            for f in shown:
+                if f["rule_id"] not in shown_rules and f.get("fix_hint"):
+                    sev = f["severity"]
+                    sev_color = color_map.get(sev, "white")
+                    attack_label = _CATEGORY_LABELS.get(f.get("category", ""), f["rule_id"])
+                    console.print(
+                        f"  [{sev_color}]{sev}[/{sev_color}] [cyan]{attack_label}[/cyan] [dim]({f['rule_id']})[/dim]: {f['fix_hint']}"
+                    )
+                    shown_rules.add(f["rule_id"])
         elif results["files_scanned"] == 0:
-            console.print("[yellow][WARNING] No Python files were scanned.[/yellow]")
+            kind = "changed Python files" if changed else "Python files"
+            console.print(f"[yellow][WARNING] No {kind} were scanned.[/yellow]")
         elif taint_mode == "fast":
             console.print(
                 "[yellow][WARNING] No problems found, but taint analysis is off "
@@ -353,96 +397,18 @@ def scan(
             sarif = export_sarif(results)
             with open(sarif_file, "w", encoding="utf-8") as f:
                 json.dump(sarif, f, indent=2)
-            console.print(f"[green]SARIF report saved to {sarif_file}[/green]")
+            console.print(f"[green]SARIF report saved to {escape(sarif_file)}[/green]")
 
         if json_file:
             with open(json_file, "w", encoding="utf-8") as f:
                 json.dump(results, f, indent=2, default=str)
-            console.print(f"[green]JSON report saved to {json_file}[/green]")
+            console.print(f"[green]JSON report saved to {escape(json_file)}[/green]")
 
         # ── Prescriptions export ───────────────────────────────────
         if rx_file and findings:
-            prescriptions = []
-            seen_rules = {}  # rule_id -> list of locations
-            for f_item in findings:
-                rid = f_item["rule_id"]
-                loc = {
-                    "file": f_item["path"],
-                    "line": f_item["line"],
-                    "snippet": f_item.get("snippet", ""),
-                }
-                if rid not in seen_rules:
-                    seen_rules[rid] = {
-                        "rule_id": rid,
-                        "severity": f_item["severity"],
-                        "category": f_item.get("category", ""),
-                        "cwe": f_item.get("cwe"),
-                        "message": f_item["message"],
-                        "fix_hint": f_item.get("fix_hint"),
-                        "prescription": f_item.get("prescription"),
-                        "locations": [],
-                    }
-                seen_rules[rid]["locations"].append(loc)
-
-            for rid, data in seen_rules.items():
-                # Build a complete AI-ready prompt for each rule
-                locations_str = "\n".join(
-                    f"  - {loc['file']}:{loc['line']}"
-                    + (f"  |  {loc['snippet'].strip()}" if loc.get("snippet", "").strip() else "")
-                    for loc in data["locations"]
-                )
-
-                # Use the existing prescription if available, otherwise auto-generate
-                existing_rx = data.get("prescription")
-                if existing_rx and isinstance(existing_rx, dict):
-                    prompt = (
-                        f"SECURITY FIX REQUIRED: {existing_rx.get('task', data['message'])}\n"
-                        f"Severity: {data['severity']} | CWE: {data.get('cwe', 'N/A')}\n"
-                        f"Rule: {rid}\n\n"
-                        f"Vulnerability: {existing_rx.get('vulnerability', data['message'])}\n\n"
-                        f"Affected locations:\n{locations_str}\n\n"
-                        f"Fix strategy: {existing_rx.get('fix_strategy', data.get('fix_hint', 'See below'))}\n"
-                    )
-                    if existing_rx.get("fix_patterns"):
-                        prompt += "\nReference fix patterns:\n"
-                        for lang, pattern in existing_rx["fix_patterns"].items():
-                            prompt += f"  [{lang}]\n  {pattern}\n"
-                    if existing_rx.get("constraints"):
-                        prompt += "\nConstraints:\n"
-                        for c in existing_rx["constraints"]:
-                            prompt += f"  - {c}\n"
-                    if existing_rx.get("test_after"):
-                        prompt += f"\nValidation: {existing_rx['test_after']}\n"
-                else:
-                    prompt = (
-                        f"SECURITY FIX REQUIRED: {data['message']}\n"
-                        f"Severity: {data['severity']} | CWE: {data.get('cwe', 'N/A')}\n"
-                        f"Rule: {rid}\n\n"
-                        f"Affected locations:\n{locations_str}\n\n"
-                    )
-                    if data.get("fix_hint"):
-                        prompt += f"Recommended fix: {data['fix_hint']}\n\n"
-                    prompt += (
-                        "Instructions:\n"
-                        "1. Open each file listed above and navigate to the specified line\n"
-                        "2. Apply the recommended fix while preserving existing functionality\n"
-                        "3. Ensure no regressions are introduced\n"
-                        "4. Test that the vulnerability is resolved\n"
-                    )
-
-                prescriptions.append(
-                    {
-                        "rule_id": rid,
-                        "severity": data["severity"],
-                        "category": data.get("category", ""),
-                        "cwe": data.get("cwe"),
-                        "locations": data["locations"],
-                        "prompt": prompt,
-                    }
-                )
-
+            prescriptions = _prescriptions(findings)
             rx_output = {
-                "canop_version": "0.3.5",
+                "canop_version": __version__,
                 "scan_id": results["scan_id"],
                 "total_prescriptions": len(prescriptions),
                 "instruction": "Each prescription below contains a 'prompt' field. Paste it directly into your AI coding assistant (Claude, Copilot, Cursor, ChatGPT) to generate the fix.",
@@ -451,7 +417,7 @@ def scan(
             with open(rx_file, "w", encoding="utf-8") as f:
                 json.dump(rx_output, f, indent=2)
             console.print(
-                f"[green]Prescriptions saved to {rx_file} ({len(prescriptions)} fixes)[/green]"
+                f"[green]Prescriptions saved to {escape(rx_file)} ({_number(prescriptions, 'fix')})[/green]"
             )
         elif rx_file and not findings:
             console.print("[dim]No findings — no prescriptions to export[/dim]")
@@ -464,82 +430,153 @@ def scan(
             )
 
         # ── CI/CD exit codes ───────────────────────────────────────
-        _SEV_RANK = {"CRITICAL": 4, "HIGH": 3, "MEDIUM": 2, "LOW": 1, "INFO": 0}
-        if fail_on:
-            threshold = _SEV_RANK.get(fail_on.upper(), 0)
-            for f_item in findings:
-                if _SEV_RANK.get(f_item["severity"], 0) >= threshold:
-                    console.print(
-                        f"\n[bold red][ERROR] CI FAILED: found {f_item['severity']} finding (--fail-on {fail_on.upper()})[/bold red]"
-                    )
-                    raise SystemExit(1)
-        if min_score is not None and score < min_score:
+        fail_on_source = "--fail-on" if fail_on else f"fail_on in {CONFIG_NAME}"
+        fail_on = fail_on.upper() if fail_on else config.fail_on
+        min_grade = config.min_grade if min_score is None else None
+        has_limits = bool(fail_on or min_grade or config.max_findings or min_score is not None)
+        if has_limits and results["files_scanned"] == 0 and not changed:
             console.print(
-                f"\n[bold red][ERROR] CI FAILED: score {score} < minimum {min_score} (--min-score {min_score})[/bold red]"
+                "\n[bold red][ERROR] No Python files were scanned, so no limit could be "
+                "checked. Is the path right?[/bold red]"
             )
-            raise SystemExit(1)
+            raise SystemExit(_EXIT_SCAN_FAILED)
+        failures = _failed_limits(
+            results, fail_on, fail_on_source, min_score, min_grade, config.max_findings
+        )
+        for failure in failures:
+            console.print(f"\n[bold red][ERROR] CI FAILED: {failure}[/bold red]")
+        if fail_on and not failures:
+            hidden = results["hidden_severity_counts"]
+            uncounted = sum(hidden[name] for name in _at_least(fail_on))
+            if uncounted:
+                console.print(
+                    f"\n[yellow][WARNING] {_number(uncounted, 'hidden finding')} at {fail_on} or above "
+                    "not counted. Use --min-confidence low to include them.[/yellow]"
+                )
+        if failures:
+            raise SystemExit(_EXIT_LIMIT_FAILED)
 
-    except SystemExit:
-        raise
     except (OSError, ValueError, RuntimeError) as e:
-        console.print(f"[bold red][ERROR] Scan failed: {e}[/bold red]")
+        console.print(f"[bold red][ERROR] Scan failed: {escape(str(e))}[/bold red]")
+        raise SystemExit(_EXIT_SCAN_FAILED) from e
 
 
-_DEFAULT_CANOPIGNORE = """# .canopignore - files and directories to skip during CanoP scans
-# Uses glob patterns (same syntax as .gitignore)
+def _number(items: Union[int, list], noun: str) -> str:
+    count = items if isinstance(items, int) else len(items)
+    plural = "es" if noun.endswith("x") else "s"
+    return f"{count} {noun}{'' if count == 1 else plural}"
 
-# Dependencies
-node_modules/
+
+def _at_least(severity: str) -> tuple:
+    return SEVERITIES[: SEVERITIES.index(severity) + 1]
+
+
+def _failed_limits(
+    results: dict,
+    fail_on: Optional[str],
+    fail_on_source: str,
+    min_score: Optional[int],
+    min_grade: Optional[str],
+    max_findings: int,
+) -> List[str]:
+    """Describe every limit that a scan does not meet."""
+    failures = []
+    count = len(results["findings"])
+    score, grade = results["security_score"], results["security_grade"]
+    if fail_on:
+        found = sum(results["severity_counts"][name] for name in _at_least(fail_on))
+        if found:
+            failures.append(f"{_number(found, 'finding')} at {fail_on} or above ({fail_on_source})")
+    if score is not None and min_score is not None and score < min_score:
+        failures.append(f"score {score} is below {min_score} (--min-score)")
+    if grade is not None and min_grade and GRADES.index(grade) < GRADES.index(min_grade):
+        failures.append(f"grade {grade} is below {min_grade} (min_grade in {CONFIG_NAME})")
+    if max_findings and count > max_findings:
+        failures.append(
+            f"{_number(count, 'finding')}, but the limit is {max_findings} "
+            f"(max_findings in {CONFIG_NAME})"
+        )
+    return failures
+
+
+def _prescriptions(findings: List[dict]) -> List[dict]:
+    """Build one AI-ready fix prompt for each rule."""
+    by_rule: dict = {}
+    for finding in findings:
+        by_rule.setdefault(finding["rule_id"], []).append(finding)
+    result = []
+    for rule_id, found in by_rule.items():
+        first = found[0]
+        places = "\n".join(
+            f"  - {item['path']}:{item['line']}"
+            + (f"  |  {item['snippet'].strip()}" if item["snippet"].strip() else "")
+            for item in found
+        )
+        prompt = (
+            f"SECURITY FIX REQUIRED: {first['message']}\n"
+            f"Severity: {first['severity']} | CWE: {first['cwe'] or 'N/A'}\n"
+            f"Rule: {rule_id}\n\n"
+            f"Affected locations:\n{places}\n\n"
+        )
+        if first["fix_hint"]:
+            prompt += f"Recommended fix: {first['fix_hint']}\n\n"
+        prompt += (
+            "Instructions:\n"
+            "1. Open each file listed above and navigate to the specified line\n"
+            "2. Apply the recommended fix while preserving existing functionality\n"
+            "3. Ensure no regressions are introduced\n"
+            "4. Test that the vulnerability is resolved\n"
+        )
+        result.append(
+            {
+                "rule_id": rule_id,
+                "severity": first["severity"],
+                "category": first["category"],
+                "cwe": first["cwe"],
+                "locations": [
+                    {"file": item["path"], "line": item["line"], "snippet": item["snippet"]}
+                    for item in found
+                ],
+                "prompt": prompt,
+            }
+        )
+    return result
+
+
+_DEFAULT_CANOPIGNORE = """# Files and folders that CanoP should not scan, in .gitignore syntax.
+# Virtual environments, caches, node_modules, build, and dist are always skipped.
+
+# Third-party code
 vendor/
-venv/
-.venv/
-__pycache__/
-*.egg-info/
+third_party/
 
-# Build outputs
-dist/
-build/
-out/
-target/
-*.min.js
-*.bundle.js
+# Generated code
+*_pb2.py
+*_pb2_grpc.py
 
-# Test fixtures & snapshots
-**/__snapshots__/
-**/fixtures/
-**/testdata/
-
-# Generated / lock files
-package-lock.json
-yarn.lock
-poetry.lock
-Pipfile.lock
-go.sum
-
-# IDE & OS
-.idea/
-.vscode/
-*.swp
-.DS_Store
-Thumbs.db
+# Test data
+fixtures/
+testdata/
+__snapshots__/
 """
 
-_DEFAULT_CANOP_YML = """# .canop.yml  –  CanoP project configuration
+_DEFAULT_CANOP_YML = """# CanoP project settings
 # Docs: https://github.com/openbreach/CanoP#configuration
+# "canop scan" exits with code 1 if one of these limits fails. Hidden findings do not count.
 
-# Minimum security grade to pass CI (A+, A, B, C, D, F)
+# Worst grade that passes (A+, A, B, C, D, F). --min-score replaces this.
 min_grade: B
 
-# Severities to treat as failures
+# Severities that fail, including everything more severe. --fail-on replaces this.
 fail_on:
   - CRITICAL
   - HIGH
 
-# Extra ignore patterns (merged with .canopignore)
+# Files and folders to skip in addition to .canopignore, in the same syntax
 ignore:
   - "docs/**"
 
-# Max findings before non-zero exit code (0 = unlimited)
+# Most findings that pass (0 = no limit)
 max_findings: 0
 """
 
@@ -547,9 +584,7 @@ max_findings: 0
 @cli.command()
 @click.option("--force", is_flag=True, help="Overwrite existing config files")
 def init(force):
-    """Initialize CanoP in the current project"""
-    import os
-
+    """Create .canop.yml and .canopignore in the current folder"""
     created = []
     skipped = []
 

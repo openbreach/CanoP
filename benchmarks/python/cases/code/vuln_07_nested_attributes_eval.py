@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-CODE-INJECTION@11
+# expect: py.eval@11
 # scope: inter-function
 class Payload:
     def __init__(self, value):

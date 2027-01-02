@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-COMMAND-INJECTION@5
+# expect: py.system@5
 # scope: intra
 import os
 

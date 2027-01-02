@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-SQL-INJECTION@9
+# expect: py.sql.execute@9
 # scope: inter-function
 import sqlite3
 def read_user_value():

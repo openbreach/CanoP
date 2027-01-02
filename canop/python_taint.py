@@ -1,43 +1,25 @@
 """
-Python taint analysis for CanoP.
+The older Python taint engine, selected with ``--taint-engine legacy``.
 
-The MVP is intentionally deterministic and intraprocedural: assignments,
-string operations, containers, parameters, return values, and calls are
-modeled inside each function.  Findings include source/sink evidence and are
-kept separate from heuristic rule findings.
+It looks at one function at a time and follows assignments, string operations,
+containers, and calls. It only reports code, command, and SQL injection, and
+neither recognizes sanitizers nor follows data between functions.
 """
 
 import ast
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Dict, Iterable, List, Optional, Set
 
-from .ignore import _is_ignored, _load_ignore_patterns
+from .files import FileList, find_files
+from .taint.engine import CATEGORY_BY_KIND, FIX_HINT_BY_KIND, read_source
 
 
 @dataclass
 class TaintState:
     tainted: bool = False
     origin: Optional[str] = None
-    steps: List[dict] = field(default_factory=list)
-
-
-@dataclass
-class TaintFinding:
-    rule_id: str
-    path: str
-    line: int
-    col: int
-    severity: str
-    confidence: str
-    category: str
-    message: str
-    snippet: str
-    cwe: str
-    fix_hint: str
-    source: dict
-    sink: dict
-    trace: List[dict]
+    line: int = 0
 
 
 SOURCE_CALLS = {
@@ -62,73 +44,24 @@ SOURCE_ATTRIBUTES = (
     "request.body",
 )
 
+# Rule IDs are the ones the v2 engine uses for the same calls.
 SINKS = {
-    "eval": (
-        "CANOP-TAINT-CODE-INJECTION",
-        "CRITICAL",
-        "CWE-95",
-        "Use ast.literal_eval() or structured parsing",
-    ),
-    "exec": (
-        "CANOP-TAINT-CODE-INJECTION",
-        "CRITICAL",
-        "CWE-95",
-        "Remove exec() and use structured dispatch",
-    ),
-    "os.system": (
-        "CANOP-TAINT-COMMAND-INJECTION",
-        "CRITICAL",
-        "CWE-78",
-        "Use subprocess.run() with a list and shell=False",
-    ),
-    "os.popen": (
-        "CANOP-TAINT-COMMAND-INJECTION",
-        "CRITICAL",
-        "CWE-78",
-        "Use subprocess.run() with a list and shell=False",
-    ),
-    "subprocess.run": (
-        "CANOP-TAINT-COMMAND-INJECTION",
-        "CRITICAL",
-        "CWE-78",
-        "Pass command arguments as a list and keep shell=False",
-    ),
-    "subprocess.call": (
-        "CANOP-TAINT-COMMAND-INJECTION",
-        "CRITICAL",
-        "CWE-78",
-        "Pass command arguments as a list and keep shell=False",
-    ),
-    "subprocess.check_call": (
-        "CANOP-TAINT-COMMAND-INJECTION",
-        "CRITICAL",
-        "CWE-78",
-        "Pass command arguments as a list and keep shell=False",
-    ),
-    "subprocess.check_output": (
-        "CANOP-TAINT-COMMAND-INJECTION",
-        "CRITICAL",
-        "CWE-78",
-        "Pass command arguments as a list and keep shell=False",
-    ),
-    "subprocess.Popen": (
-        "CANOP-TAINT-COMMAND-INJECTION",
-        "CRITICAL",
-        "CWE-78",
-        "Pass command arguments as a list and keep shell=False",
-    ),
-    "cursor.execute": (
-        "CANOP-TAINT-SQL-INJECTION",
-        "HIGH",
-        "CWE-89",
-        "Use parameter placeholders and pass values separately",
-    ),
-    "connection.execute": (
-        "CANOP-TAINT-SQL-INJECTION",
-        "HIGH",
-        "CWE-89",
-        "Use parameter placeholders and pass values separately",
-    ),
+    "eval": ("py.eval", "code"),
+    "exec": ("py.exec", "code"),
+    "os.system": ("py.system", "cmd"),
+    "os.popen": ("py.popen", "cmd"),
+    "subprocess.run": ("py.subprocess.run", "cmd"),
+    "subprocess.call": ("py.subprocess.call", "cmd"),
+    "subprocess.check_call": ("py.subprocess.check_call", "cmd"),
+    "subprocess.check_output": ("py.subprocess.check_output", "cmd"),
+    "subprocess.Popen": ("py.subprocess.popen", "cmd"),
+    "cursor.execute": ("py.sql.execute", "sql"),
+    "connection.execute": ("py.sql.execute", "sql"),
+}
+_SEVERITY_AND_CWE = {
+    "code": ("CRITICAL", "CWE-95"),
+    "cmd": ("CRITICAL", "CWE-78"),
+    "sql": ("HIGH", "CWE-89"),
 }
 
 
@@ -156,89 +89,75 @@ def _is_shell_true(call: ast.Call) -> bool:
     return False
 
 
-def _sink_kind(call: ast.Call) -> Optional[Tuple[str, bool]]:
+def _sink_name(call: ast.Call) -> Optional[str]:
     name = _dotted_name(call.func)
     if name in SINKS:
-        return name, name.startswith("subprocess.") or name in {"os.system", "os.popen"}
+        return name
     if name and name.endswith(".execute"):
-        if name.endswith("cursor.execute"):
-            return "cursor.execute", False
-        return "connection.execute", False
+        return "cursor.execute" if name.endswith("cursor.execute") else "connection.execute"
     return None
 
 
 def _source_state(node: ast.AST) -> Optional[TaintState]:
+    origin = _source_origin(node)
+    return TaintState(True, origin, getattr(node, "lineno", 1)) if origin else None
+
+
+def _source_origin(node: ast.AST) -> Optional[str]:
     name = _dotted_name(node)
     if name:
         if name in SOURCE_CALLS:
-            return TaintState(True, SOURCE_CALLS[name])
+            return SOURCE_CALLS[name]
         if name.startswith("request.") or ".request." in name:
-            return TaintState(True, "http.request")
+            return "http.request"
         if any(name == suffix or name.endswith("." + suffix) for suffix in SOURCE_ATTRIBUTES):
-            return TaintState(True, "http.request")
+            return "http.request"
 
     if isinstance(node, ast.Call):
         call_name = _dotted_name(node.func)
         if call_name in {"input", "os.getenv", "sys.argv"}:
             origin = SOURCE_CALLS.get(call_name)
-            return TaintState(True, origin)
+            return origin
         if call_name in {"flask.request", "django.request"}:
-            return TaintState(True, "http.request")
+            return "http.request"
         if call_name and (
             call_name.startswith("request.")
             or ".request." in call_name
             or call_name.startswith("flask.request.")
             or call_name.startswith("django.request.")
         ):
-            return TaintState(True, "http.request")
+            return "http.request"
 
     if isinstance(node, ast.Attribute):
         if _dotted_name(node).startswith("sys.argv"):
-            return TaintState(True, "python.argv")
+            return "python.argv"
 
     if isinstance(node, ast.Subscript):
         if isinstance(node.value, ast.Name) and node.value.id in {"sys", "argv"}:
-            return TaintState(True, "python.argv")
+            return "python.argv"
 
     return None
 
 
 def _merge_state(*states: Optional[TaintState]) -> TaintState:
-    tainted = [state for state in states if state and state.tainted]
-    if not tainted:
-        return TaintState()
-    origin = tainted[0].origin
-    steps = []
-    for state in tainted:
-        steps.extend(state.steps)
-    return TaintState(True, origin, steps)
+    return next((state for state in states if state and state.tainted), TaintState())
 
 
 class PythonTaintAnalyzer:
     def analyze_files(self, root: Path, changed_files: Optional[Set[str]] = None) -> List[dict]:
+        """Analyze a folder's Python files, or only the given ones."""
+        return self.find(find_files(Path(root), only=changed_files))
+
+    def find(self, files: FileList) -> List[dict]:
+        """Analyze the listed files. Ignore comments are left to the caller."""
         findings: List[dict] = []
-
-        ignore_patterns = _load_ignore_patterns(root)
-        for path in sorted(root.rglob("*.py")):
-            if any(
-                part in {".git", ".venv", "venv", "__pycache__", "build", "dist"}
-                for part in path.parts
-            ):
-                continue
-            rel = path.relative_to(root).as_posix()
-            if ignore_patterns and _is_ignored(rel, ignore_patterns):
-                continue
-            if changed_files is not None and rel not in changed_files:
-                continue
+        for path in files.paths:
             try:
-                source = path.read_text(encoding="utf-8", errors="ignore")
-                tree = ast.parse(source, filename=str(path))
-            except (OSError, SyntaxError, UnicodeDecodeError):
-                continue
-
-            lines = source.splitlines()
-            for finding in self._analyze_tree(tree, rel, lines):
-                findings.append(finding)
+                source = read_source(files.root / path)
+                tree = ast.parse(source, filename=path)
+            except (OSError, SyntaxError, ValueError, RecursionError):
+                continue  # Reported by the checks, which read every file too.
+            findings.extend(self._analyze_tree(tree, path, source.split("\n")))
         return findings
 
     def _analyze_tree(self, tree: ast.AST, path: str, lines: List[str]) -> Iterable[dict]:
@@ -266,9 +185,7 @@ class PythonTaintAnalyzer:
         lines: List[str],
     ) -> Iterable[dict]:
         env: Dict[str, TaintState] = {}
-        args = getattr(function.args, "args", [])
-        args += getattr(function.args, "kwonlyargs", [])
-        for arg in args:
+        for arg in (*function.args.args, *function.args.kwonlyargs):
             env[arg.arg] = TaintState()
 
         yield from self._analyze_statements(function.body, path, lines, env)
@@ -369,58 +286,51 @@ class PythonTaintAnalyzer:
         for child in ast.walk(node):
             if not isinstance(child, ast.Call):
                 continue
-            sink_info = _sink_kind(child)
-            if not sink_info:
+            sink_name = _sink_name(child)
+            if sink_name is None:
                 continue
 
-            sink_name, is_shell_sink = sink_info
             argument_states = [self._expression_state(argument, env) for argument in child.args]
-
-            if sink_name.startswith("subprocess.") or sink_name in {"os.system", "os.popen"}:
-                if sink_name.startswith("subprocess.") and not _is_shell_true(child):
-                    if len(child.args) == 1 and isinstance(child.args[0], (ast.List, ast.Tuple)):
-                        argument_states = [TaintState()]  # arguments are separate, not shell text
+            if sink_name.startswith("subprocess.") and not _is_shell_true(child):
+                if len(child.args) == 1 and isinstance(child.args[0], (ast.List, ast.Tuple)):
+                    continue  # Arguments are passed separately, not as shell text.
 
             tainted = _merge_state(*argument_states)
             if not tainted.tainted:
                 continue
 
-            rule_id, severity, cwe, fix_hint = SINKS[sink_name]
-            source_line = getattr(child, "lineno", 1)
-            trace = [
-                {
-                    "kind": "source",
-                    "origin": tainted.origin,
-                    "line": source_line,
-                },
-                {
-                    "kind": "sink",
-                    "name": sink_name,
-                    "line": getattr(child, "lineno", 1),
-                },
-            ]
-
+            rule_id, kind = SINKS[sink_name]
+            severity, cwe = _SEVERITY_AND_CWE[kind]
+            line, col = child.lineno, child.col_offset + 1
             yield {
                 "rule_id": rule_id,
                 "path": path,
-                "line": getattr(child, "lineno", 1),
-                "col": getattr(child, "col_offset", 0) + 1,
+                "line": line,
+                "col": col,
                 "severity": severity,
-                "confidence": "HIGH" if tainted.origin else "MEDIUM",
-                "category": "command-injection" if "COMMAND" in rule_id else "sql-injection",
-                "message": "Attacker-controlled data reaches a dangerous sink.",
-                "snippet": _line_snippet(lines, getattr(child, "lineno", 1)),
+                "confidence": "HIGH",
+                "category": CATEGORY_BY_KIND[kind],
+                "message": f"Attacker-controlled data reaches a dangerous {kind} sink.",
+                "snippet": _line_snippet(lines, line),
                 "cwe": cwe,
-                "fix_hint": fix_hint,
-                "source": {
-                    "kind": tainted.origin or "unknown",
-                    "line": getattr(child, "lineno", 1),
-                },
-                "sink": {
-                    "kind": sink_name,
-                    "line": getattr(child, "lineno", 1),
-                },
-                "trace": trace,
+                "fix_hint": FIX_HINT_BY_KIND[kind],
+                "source": {"kind": tainted.origin, "line": tainted.line},
+                "sink": {"kind": sink_name, "line": line},
+                "trace": [
+                    _trace_step("source", str(tainted.origin), tainted.line, 0, lines),
+                    _trace_step("sink", sink_name, line, col, lines),
+                ],
                 "engine": "taint",
                 "taint_mode": "balanced",
             }
+
+
+def _trace_step(kind: str, name: str, line: int, col: int, lines: List[str]) -> dict:
+    return {
+        "kind": kind,
+        "description": name,
+        "line": line,
+        "variable": name,
+        "col": col,
+        "snippet": lines[line - 1].strip(),
+    }

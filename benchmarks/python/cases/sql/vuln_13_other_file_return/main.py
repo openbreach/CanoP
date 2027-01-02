@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-SQL-INJECTION@5
+# expect: py.sql.execute@5
 # scope: inter-file
 import sqlite3
 from helper import user_query

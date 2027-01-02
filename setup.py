@@ -1,3 +1,5 @@
+import re
+
 from setuptools import find_packages, setup
 
 with open("requirements.txt", encoding="utf-8") as f:
@@ -6,15 +8,27 @@ with open("requirements.txt", encoding="utf-8") as f:
 with open("README.md", "r", encoding="utf-8") as fh:
     long_description = fh.read()
 
+# PyPI shows the README on its own, where links to other files of the project do not work.
+REPOSITORY = "https://github.com/openbreach/CanoP"
+long_description = re.sub(
+    r'((?:src|srcset)=")(?=docs/)', rf"\1{REPOSITORY}/raw/main/", long_description
+)
+long_description = re.sub(
+    r"(\]\()(?![a-z]+:|#)(?=[^)\s]+\))", rf"\1{REPOSITORY}/blob/main/", long_description
+)
+
+with open("canop/__init__.py", encoding="utf-8") as f:
+    version = re.search(r'^__version__ = "(.+)"$', f.read(), re.MULTILINE).group(1)
+
 setup(
     name="canop",
-    version="0.3.5",
-    description="A fast, standalone security scanner designed to catch vulnerabilities written by AI.",
+    version=version,
+    description="A local security scanner for AI-generated Python code.",
     long_description=long_description,
     long_description_content_type="text/markdown",
     author="CanoP Security",
     author_email="canop.security@gmail.com",
-    url="https://github.com/openbreach/canop",
+    url=REPOSITORY,
     license="MIT",
     license_files=("LICENSE",),
     packages=find_packages(exclude=["tests", "tests.*"]),

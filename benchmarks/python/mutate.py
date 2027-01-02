@@ -1,6 +1,6 @@
 """Check that rewrites which keep a program's meaning also keep the scan results.
 
-Every distinct single-function benchmark case is rewritten in several ways. A vulnerable
+Every single-function benchmark case is rewritten in several ways. A vulnerable
 case must still be reported with the same rule, and a safe case must stay silent.
 """
 
@@ -12,7 +12,7 @@ import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import Callable, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -151,15 +151,6 @@ def mutate(source: str, line: Optional[int], mutation: Mutation) -> Optional[tup
     return text, moved.lineno  # type: ignore[attr-defined]
 
 
-def distinct_cases() -> Iterator[Case]:
-    seen = set()
-    for case in load_cases():
-        source = case.path.read_text(encoding="utf-8")
-        if case.scope == "intra" and source not in seen:
-            seen.add(source)
-            yield case
-
-
 def run() -> tuple[dict[str, Counter[str]], dict[tuple[str, str], str]]:
     """Scan every mutant and return the totals per mutation and the failures."""
     from canop.taint.engine import TaintEngine
@@ -167,7 +158,9 @@ def run() -> tuple[dict[str, Counter[str]], dict[tuple[str, str], str]]:
     expected: dict[str, tuple[str, Case, Counter[tuple[int, str]]]] = {}
     with tempfile.TemporaryDirectory(prefix="canop-mutants-") as directory:
         root = Path(directory)
-        for number, case in enumerate(distinct_cases()):
+        for number, case in enumerate(load_cases()):
+            if case.scope != "intra":
+                continue
             source = case.path.read_text(encoding="utf-8")
             for index, (name, mutation) in enumerate(MUTATIONS.items()):
                 result = mutate(source, case.expected_line, mutation)
