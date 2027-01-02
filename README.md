@@ -112,7 +112,7 @@ canop scan . --sarif results.sarif
 canop scan . --prescriptions fixes.json
 ```
 
-Findings are limited to 50 in the terminal by default; use `--all` or `--limit N` to change this. JSON and SARIF exports include every finding that meets `--min-confidence`.
+The terminal shows the 10 most important findings by default; use `--all` or `--limit N` to change this. JSON and SARIF exports include every finding that meets `--min-confidence`.
 
 `fixes.json` contains AI-ready fix prompts, grouped by rule and including affected file and line locations.
 
