@@ -25,8 +25,19 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(len(result["findings"]), 1)
         self.assertEqual(result["findings"][0]["severity"], "CRITICAL")
         self.assertEqual(result["findings"][0]["category"], "command-injection")
-        self.assertEqual(result["security_score"], 49)
-        self.assertEqual(result["security_grade"], "F")
+        self.assertEqual(result["security_score"], 57)
+        self.assertEqual(result["security_grade"], "D")
+        self.assertEqual(
+            result["score_breakdown"],
+            [
+                {
+                    "severity": "CRITICAL",
+                    "title": "Command injection",
+                    "findings": 1,
+                    "risk_share": 100,
+                }
+            ],
+        )
 
     def test_safe_code_has_no_findings(self):
         result = self.scan_files({"app.py": "print('hello')\n"})
@@ -34,6 +45,7 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result["findings"], [])
         self.assertEqual(result["security_score"], 100)
         self.assertEqual(result["security_grade"], "A+")
+        self.assertEqual(result["score_breakdown"], [])
 
     def test_only_python_files_are_scanned(self):
         result = self.scan_files({"app.js": "eval(userInput)\n", "app.py": "x = 1\n"})
@@ -59,6 +71,9 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(driver["version"], __version__)
         self.assertEqual(driver["informationUri"], "https://github.com/openbreach/CanoP")
         self.assertEqual(len(sarif["runs"][0]["results"]), 1)
+        self.assertEqual(driver["rules"][0]["shortDescription"]["text"], "Command injection")
+        self.assertIn("run their own commands", driver["rules"][0]["fullDescription"]["text"])
+        self.assertIn("shell=False", driver["rules"][0]["help"]["text"])
         json.dumps(sarif)
 
     def test_legacy_taint_tracks_input_to_os_system(self):

@@ -6,7 +6,19 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import (
+    Any,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 from .calls import (
     REFERENCE_PREFIX,
@@ -18,7 +30,7 @@ from .calls import (
     strip_receiver,
     substitute,
 )
-from .cfg import CFG, CFGBuilder, Edge
+from .cfg import CFG, CFGBuilder, CFGBuildLimitError, Edge
 from .external import ProjectFile
 from .guards import refine_edge
 from .lattice import CLEAN, Env, Hop, Item, Origin, Taint, is_hit, join, join_env, neutralize
@@ -244,10 +256,24 @@ def _sink_hit_key(hit: SinkHit) -> tuple:
 class Scope:
     """A unit of code the engine reports findings for."""
 
+    name: str
     body: Union[FunctionNode, List[ast.stmt]]
     context: TransferContext
     initial_env: Env
     line: int
+
+
+class Skipped(NamedTuple):
+    """Code that could not be analyzed, or only in a simplified way."""
+
+    name: str
+    reason: str
+
+
+def skipped_code(name: str, error: Exception) -> Skipped:
+    if isinstance(error, (AnalysisBudgetExceeded, CFGBuildLimitError, RecursionError)):
+        return Skipped(name, "too large or complex to check fully")
+    return Skipped(name, str(error))
 
 
 @dataclass
@@ -273,6 +299,7 @@ class SummaryIndex:
         self.functions = self.table.functions
         self.resolver = CallResolver(self.table, project)
         self.summaries: Dict[str, FuncSummary] = {}
+        self.skipped: Dict[int, Skipped] = {}  # By line.
         self.base_context = TransferContext.from_module(
             module, specs=specs, import_map=import_map, taint_mode=taint_mode
         )
@@ -313,6 +340,7 @@ class SummaryIndex:
         ):
             result.append(
                 Scope(
+                    function.qualname,
                     function.node,
                     self._function_context(function),
                     self._entry_env(function),
@@ -324,8 +352,9 @@ class SummaryIndex:
             if body:
                 context = self._module_context(f"class:{name}")
                 env = dict(self.resolver.globals)
-                result.append(Scope(body, context, env, body[0].lineno))
-        result.append(Scope(self._statements(""), self._module_context(""), {}, 1))
+                result.append(Scope(f"class {name}", body, context, env, body[0].lineno))
+        context = self._module_context("")
+        result.append(Scope("top-level code", self._statements(""), context, {}, 1))
         return result
 
     def _components(self) -> List[List[str]]:
@@ -456,6 +485,9 @@ class SummaryIndex:
             env = _exit_env(cfg, _solve(cfg, context, initial, _MAX_FUNCTION_SECONDS))
         except Exception as exc:
             logger.warning("summary_skipped %s: %s", name or "module", exc)
+            line = self._statements(name)[0].lineno if name else 1
+            title = name.replace(":", " ") or "top-level code"
+            self.skipped.setdefault(line, skipped_code(title, exc))
             return
         self.resolver.callers.setdefault("", set())
         if not name:
@@ -546,6 +578,7 @@ class SummaryIndex:
                 summary = self._summarize(function, remaining)
             except Exception as exc:
                 logger.warning("summary_skipped %s: %s", name, exc)
+                self.skipped.setdefault(function.node.lineno, skipped_code(name, exc))
                 summary = _conservative_summary(function)
             self._spent[name] = self._spent.get(name, 0.0) + time.process_time() - started
         else:

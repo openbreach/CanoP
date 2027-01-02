@@ -54,7 +54,9 @@ class TaintEngineTests(unittest.TestCase):
                 "severity",
                 "confidence",
                 "category",
+                "title",
                 "message",
+                "impact",
                 "snippet",
                 "cwe",
                 "fix_hint",
@@ -84,7 +86,7 @@ class TaintEngineTests(unittest.TestCase):
 
         self.assertEqual(len(findings), 1)
         finding = findings[0]
-        self.assertIn("2 taint labels", finding["message"])
+        self.assertIn("Data from the command line and user input is run", finding["message"])
         self.assertEqual(finding["trace"][0]["variable"], "ARGV")
         self.assertEqual(finding["trace"][0]["line"], 3)
         self.assertEqual(
@@ -92,12 +94,12 @@ class TaintEngineTests(unittest.TestCase):
             source.splitlines()[2].index("sys.argv") + 1,
         )
 
-    def test_multiple_hits_with_same_label_report_a_single_label(self):
+    def test_sources_of_the_same_kind_are_named_once(self):
         findings = self.analyze("import os\nos.system(input() + input())\n")
 
         self.assertEqual(len(findings), 1)
         finding = findings[0]
-        self.assertIn("1 taint label", finding["message"])
+        self.assertIn("Data from user input is run", finding["message"])
 
     def test_sanitizer_for_other_sink_kind_is_reported_in_trace_and_message(self):
         finding = self.analyze(
@@ -107,9 +109,8 @@ class TaintEngineTests(unittest.TestCase):
         )[0]
 
         sanitizer = next(step for step in finding["trace"] if step["kind"] == "sanitizer")
-        self.assertIn("xss", sanitizer["description"])
-        self.assertIn("sql", sanitizer["description"])
-        self.assertIn("escaped for xss", finding["message"].lower())
+        self.assertIn("safe for HTML but not for SQL", sanitizer["description"])
+        self.assertIn("It was made safe for HTML but not for SQL.", finding["message"])
 
     def test_trace_includes_loop_and_unpack_bindings(self):
         loop_finding = self.analyze(
@@ -145,11 +146,12 @@ class TaintEngineTests(unittest.TestCase):
             )
 
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn("Trace #1: source -> sink", result.output)
+        self.assertIn("#1  app.py:3   py.system", result.output)
+        self.assertLess(result.output.index("INPUT"), result.output.index("DANGER"))
         self.assertIn("value = input()", result.output)
         self.assertIn("os.system(value)", result.output)
 
-    def test_cli_trace_block_is_limited_to_twelve_lines(self):
+    def test_long_traces_are_shortened(self):
         source = "\n".join(
             [
                 "import os",
@@ -176,13 +178,9 @@ class TaintEngineTests(unittest.TestCase):
             sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
 
         self.assertEqual(result.exit_code, 0, result.output)
-        lines = result.output.splitlines()
-        start = next(index for index, line in enumerate(lines) if "Trace #1:" in line)
-        end = next(
-            (index for index in range(start, len(lines)) if not lines[index].strip()),
-            len(lines),
-        )
-        self.assertLessEqual(end - start, 12)
+        start = result.output.index("#1  app.py")
+        block = result.output[start : result.output.index("\n\n", start)]
+        self.assertLessEqual(len(block.splitlines()), 15)
         taint_result = next(item for item in sarif["runs"][0]["results"] if item.get("codeFlows"))
         flow_locations = taint_result["codeFlows"][0]["threadFlows"][0]["locations"]
         self.assertEqual(len(flow_locations), 12)
@@ -298,8 +296,22 @@ class TaintEngineTests(unittest.TestCase):
             with self.assertLogs("canop.taint.engine", level="WARNING") as logs:
                 findings = TaintEngine().analyze_files(root)
 
+            # Worker processes report the same.
+            results = []
+            for parallel in (False, True):
+                engine = TaintEngine(parallel=parallel)
+                (root / "other.py").write_text("x = 1\n", encoding="utf-8")
+                with patch("canop.taint.engine._PARALLEL_BYTES", 0):
+                    with self.assertLogs("canop.taint", level="WARNING"):
+                        engine.analyze_files(root)
+                results.append(engine.skipped_code)
+
         self.assertEqual([finding["line"] for finding in findings], [3])
         self.assertTrue(any("analysis_skipped generated.py:" in message for message in logs.output))
+        expected = {
+            ("generated.py", 4): ("generated", "too large or complex to check fully"),
+        }
+        self.assertEqual(results, [expected, expected])
 
     def test_finding_order_is_deterministic_across_three_runs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -401,7 +413,9 @@ class TaintEngineTests(unittest.TestCase):
             "severity",
             "confidence",
             "category",
+            "title",
             "message",
+            "impact",
             "snippet",
             "cwe",
             "fix_hint",
@@ -450,8 +464,10 @@ class TaintEngineTests(unittest.TestCase):
         first_flow = next(
             item for item in sarif_results if item["properties"]["engine"] == "taint-v2"
         )["codeFlows"][0]["threadFlows"][0]["locations"]
-        self.assertEqual(first_flow[0]["location"]["message"]["text"], "Source: STDIN")
-        self.assertEqual(first_flow[-1]["location"]["message"]["text"], "Sink: eval")
+        self.assertEqual(first_flow[0]["location"]["message"]["text"], "Comes from user input")
+        self.assertEqual(
+            first_flow[-1]["location"]["message"]["text"], "Run as Python code by eval()"
+        )
         self.assertTrue(
             all("physicalLocation" in thread_location["location"] for thread_location in first_flow)
         )

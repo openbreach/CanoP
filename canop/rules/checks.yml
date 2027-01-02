@@ -4,78 +4,96 @@
 checks:
   # Secrets
   - id: secrets.provider-key
+    title: Live credential in the code
     engine: pattern
     category: secrets
     severity: CRITICAL
     confidence: HIGH
     cwe: CWE-798
     message: "A live credential is stored in the code ({detail})."
+    impact: "Anyone who can read the code can use this account."
     fix: "Revoke this credential, then load a new one from an environment variable or secrets manager."
   - id: secrets.private-key
+    title: Private key in the code
     engine: pattern
     category: secrets
     severity: CRITICAL
     confidence: HIGH
     cwe: CWE-321
     message: "A private key is stored in the code."
+    impact: "Anyone who can read the code can pretend to be the owner of the key."
     fix: "Replace this key, and keep the new one outside the repository."
   - id: secrets.connection-string
+    title: Password in a connection string
     engine: pattern
     category: secrets
     severity: HIGH
     confidence: HIGH
     cwe: CWE-798
     message: "A connection string contains a password."
+    impact: "Anyone who can read the code can log in to this service."
     fix: "Change the password, and load the connection string from the environment."
   - id: secrets.hardcoded-password
+    title: Password in the code
     engine: pattern
     category: secrets
     severity: HIGH
     confidence: MEDIUM
     cwe: CWE-259
     message: "'{detail}' is set to a password written in the code."
+    impact: "Anyone who can read the code can use this password."
     fix: "Load the password from an environment variable or secrets manager."
   - id: secrets.hardcoded-secret
+    title: Secret in the code
     engine: pattern
     category: secrets
     severity: HIGH
     confidence: MEDIUM
     cwe: CWE-798
     message: "'{detail}' is set to a secret written in the code."
+    impact: "Anyone who can read the code can use this secret, for example to forge logins."
     fix: "Load the secret from an environment variable or secrets manager."
 
   # Cryptography
   - id: crypto.weak-hash
+    title: Broken hash function
     engine: pattern
     category: crypto
     severity: MEDIUM
     confidence: LOW
     cwe: CWE-328
     message: "{detail} is a broken hash function."
+    impact: "An attacker can create other data with the same hash, so it does not prove that data is unchanged."
     fix: "Use SHA-256 or stronger, or pass usedforsecurity=False if this is not for security."
   - id: crypto.password-hash
+    title: Weak password hash
     engine: pattern
     category: crypto
     severity: HIGH
     confidence: MEDIUM
     cwe: CWE-916
     message: "{detail} is too fast to protect passwords."
+    impact: "If the hashes leak, most passwords can be guessed quickly."
     fix: "Hash passwords with Argon2, scrypt, or bcrypt."
   - id: crypto.weak-random
+    title: Predictable random value
     engine: pattern
     category: crypto
     severity: MEDIUM
     confidence: LOW
     cwe: CWE-330
     message: "The random module is predictable and must not create security values."
+    impact: "An attacker can guess the value, for example to take over an account."
     fix: "Use the secrets module."
   - id: crypto.weak-cipher
+    title: Broken cipher
     engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
     cwe: CWE-327
     message: "{detail} is a broken or outdated cipher."
+    impact: "An attacker may be able to decrypt the data."
     fix: "Use AES-GCM or ChaCha20-Poly1305."
     calls:
       - Crypto.Cipher.ARC2.new
@@ -98,65 +116,77 @@ checks:
       - cryptography.hazmat.primitives.ciphers.algorithms.SEED
       - cryptography.hazmat.primitives.ciphers.algorithms.TripleDES
   - id: crypto.ecb-mode
+    title: Insecure encryption mode
     engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
     cwe: CWE-327
     message: "ECB mode reveals patterns in encrypted data."
+    impact: "Repeated parts of the data stay visible after encryption."
     fix: "Use an authenticated mode such as GCM."
     references:
       - Crypto.Cipher.AES.MODE_ECB
       - Cryptodome.Cipher.AES.MODE_ECB
       - cryptography.hazmat.primitives.ciphers.modes.ECB
   - id: crypto.short-key
+    title: Encryption key too short
     engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
     cwe: CWE-326
     message: "A {detail}-bit key is too short."
+    impact: "An attacker with enough computing power can break the key."
     fix: "Use at least 2048 bits, and preferably 3072, for RSA and DSA."
   - id: crypto.weak-curve
+    title: Weak elliptic curve
     engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
     cwe: CWE-326
     message: "{detail} is a weak elliptic curve."
+    impact: "An attacker with enough computing power can break the key."
     fix: "Use SECP256R1 or stronger, or Ed25519."
     references:
       - cryptography.hazmat.primitives.asymmetric.ec.SECP192R1
       - cryptography.hazmat.primitives.asymmetric.ec.SECT163K1
       - cryptography.hazmat.primitives.asymmetric.ec.SECT163R2
   - id: crypto.timing-compare
+    title: Signature check leaks timing
     engine: pattern
     category: timing-attack
     severity: MEDIUM
     confidence: MEDIUM
     cwe: CWE-208
     message: "Comparing a signature with == leaks timing information."
+    impact: "An attacker can work out a valid signature piece by piece."
     fix: "Use hmac.compare_digest()."
 
   # Connections and tokens
   - id: tls.verification-disabled
+    title: TLS certificate checks off
     engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
     cwe: CWE-295
     message: "TLS certificate checks are turned off."
+    impact: "Someone on the network can read and change the traffic."
     fix: "Keep verification on. For a private authority, pass its certificate bundle instead."
     references:
       - ssl._create_unverified_context
       - ssl.CERT_NONE
   - id: tls.old-protocol
+    title: Outdated TLS version
     engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
     cwe: CWE-327
     message: "{detail} allows an outdated TLS version."
+    impact: "Someone on the network may be able to break the encryption."
     fix: "Use ssl.create_default_context()."
     references:
       - ssl.PROTOCOL_SSLv2
@@ -164,12 +194,14 @@ checks:
       - ssl.PROTOCOL_TLSv1
       - ssl.PROTOCOL_TLSv1_1
   - id: ssh.host-key-ignored
+    title: SSH server not verified
     engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
     cwe: CWE-295
     message: "{detail} accepts unknown SSH host keys."
+    impact: "Someone on the network can pretend to be the server."
     fix: "Load known host keys and use RejectPolicy."
     references:
       - paramiko.AutoAddPolicy
@@ -177,20 +209,24 @@ checks:
       - paramiko.client.AutoAddPolicy
       - paramiko.client.WarningPolicy
   - id: jwt.verification-disabled
+    title: JWT signature not checked
     engine: pattern
     category: auth
     severity: HIGH
     confidence: HIGH
     cwe: CWE-347
     message: "The JWT signature is not checked."
+    impact: "Anyone can create a token and sign in as any user."
     fix: "Verify the signature and pass the expected algorithms."
   - id: net.clear-text-protocol
+    title: Unencrypted connection
     engine: pattern
     category: configuration
     severity: MEDIUM
     confidence: LOW
     cwe: CWE-319
     message: "{detail} sends data, including passwords, without encryption."
+    impact: "Someone on the network can read everything that is sent."
     fix: "Use SSH, SFTP, or FTP_TLS."
     calls:
       - ftplib.FTP
@@ -198,94 +234,116 @@ checks:
 
   # Settings
   - id: config.debug-enabled
+    title: Debug mode on
     engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
     cwe: CWE-489
     message: "Debug mode is on, which can expose code and secrets."
+    impact: "Error pages can show code and secrets, and may let visitors run code."
     fix: "Turn debug mode off by default, and enable it from the environment."
   - id: config.allowed-hosts
+    title: Any host name accepted
     engine: pattern
     category: configuration
     severity: MEDIUM
     confidence: MEDIUM
     cwe: CWE-644
     message: "ALLOWED_HOSTS accepts any host name."
+    impact: "An attacker can put their own domain in links that the site sends, such as password resets."
     fix: "List the host names that this site uses."
   - id: config.csrf-disabled
+    title: CSRF protection off
     engine: pattern
     category: configuration
     severity: HIGH
     confidence: MEDIUM
     cwe: CWE-352
     message: "CSRF protection is turned off."
+    impact: "Another website can change data on behalf of a visitor who is logged in."
     fix: "Keep CSRF protection on, and exempt only the views that need it."
   - id: config.insecure-cookie
+    title: Insecure cookie
     engine: pattern
     category: configuration
     severity: MEDIUM
     confidence: MEDIUM
     cwe: CWE-614
     message: "{detail} can be sent over an unencrypted connection."
+    impact: "Someone on the network can steal the cookie, and with it a visitor's session."
     fix: "Set secure=True, and httponly=True if scripts do not need the cookie."
   - id: config.cors-any-origin
+    title: Open CORS policy
     engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
     cwe: CWE-942
     message: "Any website can make requests with a visitor's credentials."
+    impact: "Any website can read what a logged-in visitor can see."
     fix: "List the origins that need access."
   - id: config.bind-all-interfaces
+    title: Service open to the network
     engine: pattern
     category: configuration
     severity: LOW
     confidence: LOW
     cwe: CWE-605
     message: "The service listens on every network interface."
+    impact: "Other machines on the network can connect to it."
     fix: "Listen on 127.0.0.1 unless the service must be reachable from outside."
   - id: config.world-writable
+    title: File writable by everyone
     engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
     cwe: CWE-732
     message: "Any user on this machine can change the file (mode {detail})."
+    impact: "Other users and programs can tamper with the file."
     fix: "Use a mode such as 0o600 or 0o644."
   - id: config.insecure-temp-file
+    title: Unsafe temporary file
     engine: pattern
     category: configuration
     severity: MEDIUM
     confidence: HIGH
     cwe: CWE-377
     message: "{detail} only returns a name, so another program can create the file first."
+    impact: "Another program can swap the file before it is used."
     fix: "Use tempfile.NamedTemporaryFile or tempfile.mkstemp."
     calls:
       - os.tempnam
       - os.tmpnam
       - tempfile.mktemp
   - id: config.autoescape-disabled
+    title: Template escaping off
     engine: pattern
     category: xss
     severity: HIGH
     confidence: MEDIUM
     cwe: CWE-79
     message: "Jinja2 does not escape values in this environment."
+    impact: "An attacker could run scripts in another visitor's browser."
     fix: "Pass autoescape=select_autoescape()."
   - id: config.xml-external-entities
+    title: XML external entities on
     engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
     cwe: CWE-611
     message: "The XML parser loads external entities."
+    impact: "A crafted XML file can read local files or send requests from this machine."
     fix: "Keep external entities off, or use defusedxml."
   - id: config.archive-extraction
+    title: Unsafe archive extraction
     engine: pattern
     category: path-traversal
     severity: MEDIUM
     confidence: MEDIUM
     cwe: CWE-22
     message: "Extracting this archive can write files outside the target folder."
+    impact: "A crafted archive can overwrite files outside the target folder."
     fix: "Pass filter='data' to extractall()."

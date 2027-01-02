@@ -243,8 +243,7 @@ class FunctionSummaryTests(unittest.TestCase):
 
         self.assertEqual(len(findings), 1)
         sanitizer = next(step for step in findings[0]["trace"] if step["kind"] == "sanitizer")
-        self.assertIn("xss", sanitizer["description"])
-        self.assertIn("sql", sanitizer["description"])
+        self.assertIn("safe for HTML but not for SQL", sanitizer["description"])
 
     def test_all_required_sink_kinds_flow_from_handler_to_helper(self):
         cases = (

@@ -21,13 +21,13 @@ from canop.dedupe import merge_findings
 from canop.files import find_files, scan_root
 from canop.ignore import drop_ignored, is_test_file
 from canop.python_taint import PythonTaintAnalyzer
+from canop.score import score_breakdown, security_grade, security_score
 from canop.taint.engine import TaintEngine, read_source
 
 logger = logging.getLogger("canop.scanner")
 
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")  # From worst to least.
 CONFIDENCES = ("LOW", "MEDIUM", "HIGH")
-_SEVERITY_WEIGHTS = {"CRITICAL": 25, "HIGH": 10, "MEDIUM": 4, "LOW": 1, "INFO": 0}
 _ENGINE_LABELS = {"legacy": "taint", "v2": "taint-v2", "both": "taint+taint-v2"}
 
 
@@ -61,29 +61,6 @@ def _count_severities(findings: Iterable[dict]) -> Dict[str, int]:
     return {severity: counts[severity] for severity in SEVERITIES}
 
 
-def calculate_security_score(findings: List[dict]) -> dict:
-    """
-    Calculate a security score (0-100) and letter grade (A+ to F).
-
-    Formula:
-      penalty = sum(severity_weight * count)
-      score = max(0, 100 - penalty)
-
-    Weights: CRITICAL=25, HIGH=10, MEDIUM=4, LOW=1, INFO=0
-
-    Grades:
-      A+ = 100, A = 90-99, B = 80-89, C = 65-79, D = 50-64, F = 0-49
-
-    If any CRITICAL exists, score is capped at 49 (F).
-    """
-    counts = _count_severities(findings)
-    score = max(0, 100 - sum(_SEVERITY_WEIGHTS[name] * count for name, count in counts.items()))
-    if counts["CRITICAL"]:
-        score = min(score, 49)
-    limits = ((100, "A+"), (90, "A"), (80, "B"), (65, "C"), (50, "D"), (0, "F"))
-    return {"score": score, "grade": next(grade for lowest, grade in limits if score >= lowest)}
-
-
 def _drop_accepted(findings: List[dict], root: Path) -> List[dict]:
     """Apply ``# canop: ignore`` comments."""
     by_path: Dict[str, List[dict]] = {}
@@ -113,7 +90,8 @@ def run_scan(
     or the ``ignore`` setting of ``.canop.yml`` are left out.
 
     Returns a dict with the findings, their counts, and ``security_score`` and
-    ``security_grade``, which are None if no file could be analyzed.
+    ``security_grade``, which are None if no file could be analyzed. ``canop.score``
+    explains how the score is calculated.
 
     Args:
         path: Folder or file to scan.
@@ -157,23 +135,29 @@ def run_scan(
 
     skipped = {**files.skipped, **analyzer.skipped_files}
     analyzed = [name for name in files.paths if name not in skipped]
-    score = calculate_security_score(findings) if analyzed else {"score": None, "grade": None}
+    lines = sum(len(read_source(root / name).splitlines()) for name in analyzed)
+    score = security_score(findings, lines) if analyzed else None
 
     return {
         "scan_id": uuid.uuid4().hex[:12],
         "scanned_at": datetime.now(timezone.utc).isoformat(),
         "path": str(root if file is None else root / file),
         "files_scanned": len(analyzed),
-        "lines_scanned": sum(len(read_source(root / name).splitlines()) for name in analyzed),
+        "lines_scanned": lines,
         "duration_ms": int((perf_counter() - started) * 1000),
         "severity_counts": _count_severities(findings),
         "findings": findings,
-        "security_score": score["score"],
-        "security_grade": score["grade"],
+        "security_score": score,
+        "security_grade": None if score is None else security_grade(score),
+        "score_breakdown": score_breakdown(findings),
         "changed_only": changed_only,
         "files_skipped_ignore": files.ignored,
         "files_not_analyzed": [
             {"path": name, "reason": reason} for name, reason in sorted(skipped.items())
+        ],
+        "code_partly_analyzed": [
+            {"path": name, "line": line, "name": code.name, "reason": code.reason}
+            for (name, line), code in sorted(analyzer.skipped_code.items())
         ],
         "engine": "checks" if taint_mode == "fast" else _ENGINE_LABELS[taint_engine],
         "language_breakdown": {"python": len(findings)} if findings else {},
@@ -212,7 +196,9 @@ def export_sarif(scan_result: dict) -> dict:
         if rid not in rules:
             rules[rid] = {
                 "id": rid,
-                "shortDescription": {"text": f["message"]},
+                "shortDescription": {"text": f["title"]},
+                "fullDescription": {"text": f["impact"]},
+                "help": {"text": f["fix_hint"]},
                 "properties": {"severity": f["severity"]},
             }
             if f.get("cwe"):

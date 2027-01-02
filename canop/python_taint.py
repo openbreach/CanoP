@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set
 
 from .files import FileList, find_files
-from .taint.engine import CATEGORY_BY_KIND, FIX_HINT_BY_KIND, read_source
+from .taint.engine import parse_source, read_source
+from .taint.wording import PROBLEMS, describe_finding, describe_sink, describe_source
 
 
 @dataclass
@@ -154,7 +155,7 @@ class PythonTaintAnalyzer:
         for path in files.paths:
             try:
                 source = read_source(files.root / path)
-                tree = ast.parse(source, filename=path)
+                tree = parse_source(source, path)
             except (OSError, SyntaxError, ValueError, RecursionError):
                 continue  # Reported by the checks, which read every file too.
             findings.extend(self._analyze_tree(tree, path, source.split("\n")))
@@ -309,28 +310,42 @@ class PythonTaintAnalyzer:
                 "col": col,
                 "severity": severity,
                 "confidence": "HIGH",
-                "category": CATEGORY_BY_KIND[kind],
-                "message": f"Attacker-controlled data reaches a dangerous {kind} sink.",
+                "category": PROBLEMS[kind].category,
+                "title": PROBLEMS[kind].title,
+                "message": describe_finding(kind, [str(tainted.origin)], sink_name),
+                "impact": PROBLEMS[kind].impact,
                 "snippet": _line_snippet(lines, line),
                 "cwe": cwe,
-                "fix_hint": FIX_HINT_BY_KIND[kind],
+                "fix_hint": PROBLEMS[kind].fix,
                 "source": {"kind": tainted.origin, "line": tainted.line},
                 "sink": {"kind": sink_name, "line": line},
                 "trace": [
-                    _trace_step("source", str(tainted.origin), tainted.line, 0, lines),
-                    _trace_step("sink", sink_name, line, col, lines),
+                    _trace_step(
+                        "source",
+                        str(tainted.origin),
+                        describe_source(str(tainted.origin)),
+                        tainted.line,
+                        0,
+                        lines,
+                    ),
+                    _trace_step(
+                        "sink", sink_name, describe_sink(kind, sink_name), line, col, lines
+                    ),
                 ],
                 "engine": "taint",
                 "taint_mode": "balanced",
             }
 
 
-def _trace_step(kind: str, name: str, line: int, col: int, lines: List[str]) -> dict:
+def _trace_step(
+    kind: str, name: str, description: str, line: int, col: int, lines: List[str]
+) -> dict:
     return {
         "kind": kind,
-        "description": name,
+        "description": description,
         "line": line,
         "variable": name,
         "col": col,
+        "note": "",
         "snippet": lines[line - 1].strip(),
     }
