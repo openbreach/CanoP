@@ -62,7 +62,7 @@ Use `canop --help` or `canop scan --help` for all options.
 | Other languages | Not supported | None | None |
 <!-- languages:end -->
 
-Experimental means it is ready to try, but not yet measured on real projects.
+Experimental means it is ready to try, but how much it misses on real projects has not been measured yet.
 
 ## Python Taint Analysis
 
@@ -76,7 +76,7 @@ The older engine is still available with `--taint-engine legacy`, or `--taint-en
 
 Findings include bounded source-to-sink traces in terminal output and JSON. SARIF exports include `codeFlows` locations for GitHub code scanning.
 
-The current smoke suite and its limitations are documented in [benchmarks/python/README.md](benchmarks/python/README.md). It is a small hand-written suite; real-world detection quality has not been measured yet.
+The current smoke suite and its limitations are documented in [benchmarks/python/README.md](benchmarks/python/README.md). It is a small hand-written suite. False positives on real projects are listed in [REAL_PROJECTS.md](benchmarks/python/REAL_PROJECTS.md); how many real vulnerabilities are missed has not been measured yet.
 
 ## Secrets, Cryptography, and Settings
 

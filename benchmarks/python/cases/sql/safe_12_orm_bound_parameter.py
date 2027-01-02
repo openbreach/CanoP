@@ -1,4 +1,5 @@
 # expect: none
+# scope: intra
 from flask import request
 from sqlalchemy import select
 from myapp.models import User, session

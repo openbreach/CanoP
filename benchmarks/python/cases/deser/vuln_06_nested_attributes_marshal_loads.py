@@ -1,4 +1,5 @@
-# expect: py.marshal@11
+# expect: py.marshal@12
+# scope: inter-function
 import marshal
 class Payload:
     def __init__(self, value):

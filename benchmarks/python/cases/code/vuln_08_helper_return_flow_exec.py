@@ -1,4 +1,5 @@
-# expect: CANOP-TAINT-CODE-INJECTION@7
+# expect: CANOP-TAINT-CODE-INJECTION@8
+# scope: inter-function
 def read_user_value():
     return input()
 def forward(value):

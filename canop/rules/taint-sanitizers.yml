@@ -14,6 +14,9 @@ sanitizers:
   - {id: shlex.quote, name: shlex.quote, neutralizes: [cmd]}
   - {id: os.path.basename, name: os.path.basename, neutralizes: [path]}
   - {id: werkzeug.secure_filename, name: werkzeug.utils.secure_filename, neutralizes: [path]}
+  # Slugs contain only letters, digits, hyphens, and underscores.
+  - {id: python-slugify.slugify, name: slugify.slugify, neutralizes: [cmd, path, sql, xss]}
+  - {id: django.slugify, name: django.utils.text.slugify, neutralizes: [cmd, path, sql, xss]}
   - {id: ast.literal_eval, name: ast.literal_eval, neutralizes: [code]}
   # These build URLs within the same site.
   - {id: flask.url_for, name: flask.url_for, neutralizes: [redirect]}

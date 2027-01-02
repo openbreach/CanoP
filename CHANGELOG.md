@@ -24,6 +24,10 @@ All notable changes to CanoP are documented here.
 - `--taint-mode deep` now also reports parameters that reach code execution or deserialization calls, at low confidence.
 - Reduced false alarms: URLs built with `url_for` or `reverse`, text placed after a fixed host, host allowlists, `..` checks, resolved base-directory checks, and Flask session data are now understood.
 - Requests to a fixed host are no longer reported as SSRF when only the path or query is untrusted.
+- Data passed to functions, classes, and inherited methods from other files of the project is no longer assumed to come back unchanged. This removes most false alarms on real projects, but misses flows that go through another file and back.
+- The v2 engine no longer treats `self` in route handlers as request data, and understands `Path(x).name`, `path.parent == base`, `any(...)` around a check, `UUID4` parameters, `slugify`, and allowlists imported as constants.
+- `--taint-engine both` and `legacy` no longer report the same problem twice under different rules.
+- The benchmark now also measures `canop scan` itself, labels how far each flow travels, and checks that rewritten cases give the same results.
 - Large projects are now scanned in up to four processes.
 - Fixed a crash on Windows when output is sent to `NUL`.
 - Added `TIERS.md`, which explains what is free and what is planned for a paid version.

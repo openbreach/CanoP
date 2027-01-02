@@ -1,0 +1,4 @@
+# helper
+import os
+def upload_path(name):
+    return os.path.join("/srv/uploads", name)

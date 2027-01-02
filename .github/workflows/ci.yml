@@ -62,13 +62,13 @@ jobs:
         if: ${{ matrix.os != 'ubuntu-22.04' || matrix.python-version != '3.12' }}
         run: python -m unittest discover -s tests -v
 
-      - name: Run Python taint benchmark smoke suite
-        if: ${{ matrix.os == 'ubuntu-22.04' && matrix.python-version == '3.12' }}
-        run: python benchmarks/python/run.py --engines legacy,v2 --check-v2
-
       - name: Scan repository
         if: ${{ matrix.os == 'ubuntu-22.04' && matrix.python-version == '3.12' }}
         run: python -m canop.cli scan . --fail-on CRITICAL
+
+  benchmark:
+    name: benchmark
+    uses: ./.github/workflows/benchmark.yml
 
   lint:
     name: lint
@@ -120,16 +120,17 @@ jobs:
   ci-pass:
     name: ci-pass
     runs-on: ubuntu-22.04
-    needs: [test, lint, build]
+    needs: [test, benchmark, lint, build]
     if: always()
     steps:
       - name: Check CI job results
         env:
           TEST_RESULT: ${{ needs.test.result }}
+          BENCHMARK_RESULT: ${{ needs.benchmark.result }}
           LINT_RESULT: ${{ needs.lint.result }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
-          if [ "$TEST_RESULT" != "success" ] || [ "$LINT_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ]; then
-            echo "CI failed (test: $TEST_RESULT, lint: $LINT_RESULT, build: $BUILD_RESULT)"
+          if [ "$TEST_RESULT" != "success" ] || [ "$BENCHMARK_RESULT" != "success" ] || [ "$LINT_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ]; then
+            echo "CI failed (test: $TEST_RESULT, benchmark: $BENCHMARK_RESULT, lint: $LINT_RESULT, build: $BUILD_RESULT)"
             exit 1
           fi

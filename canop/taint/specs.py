@@ -269,6 +269,7 @@ class TaintSpecs:
                 frozenset(
                     {
                         "id",
+                        "engine",
                         "name",
                         "arg",
                         "kind",
@@ -284,6 +285,8 @@ class TaintSpecs:
                 index,
             )
             rule_id = _required_string(entry, "id", sink_path, index)
+            if _required_string(entry, "engine", sink_path, index) != "taint":
+                raise TaintSpecError(f"{sink_path}: 'engine' must be taint in entry {index}")
             name = _required_string(entry, "name", sink_path, index)
             kind = _required_string(entry, "kind", sink_path, index)
             severity = _required_string(entry, "severity", sink_path, index)

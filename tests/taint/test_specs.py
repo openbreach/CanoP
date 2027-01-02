@@ -154,11 +154,20 @@ class TaintSpecsTests(unittest.TestCase):
         self.assertIn("subprocess", imports.imports)
         self.assertIn("os", imports.imports)
 
-    def test_import_map_ignores_relative_imports(self):
-        imports = ImportMap.build(ast.parse("from . import helper\n"))
+    def test_import_map_keeps_relative_imports_apart_from_libraries(self):
+        imports = ImportMap.build(
+            ast.parse(
+                "from . import helper\n"
+                "from ..db import connect\n"
+                "try:\n    from shlex import quote\n"
+                "except ImportError:\n    from .compat import quote\n"
+            )
+        )
 
-        self.assertEqual(imports.resolve("helper.run"), "helper.run")
-        self.assertEqual(imports.imports, set())
+        self.assertEqual(imports.resolve("helper.run"), ".helper.run")
+        self.assertEqual(imports.resolve("connect"), "..db.connect")
+        self.assertEqual(imports.resolve("quote"), "shlex.quote")
+        self.assertEqual(imports.imports, {"shlex"})
 
     def test_import_map_does_not_collect_function_local_imports_globally(self):
         imports = ImportMap.build(ast.parse("def f():\n    import subprocess as sp\n"))
@@ -263,7 +272,7 @@ class TaintSpecsTests(unittest.TestCase):
             write_catalog(
                 root,
                 "sources:\n  - {id: duplicate, kind: call, name: input, label: STDIN, confidence: HIGH}\n",
-                "sinks:\n  - {id: duplicate, name: eval, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}\n",
+                "sinks:\n  - {id: duplicate, engine: taint, name: eval, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}\n",
                 "sanitizers: []\n",
             )
 
@@ -276,7 +285,7 @@ class TaintSpecsTests(unittest.TestCase):
             write_catalog(
                 root,
                 "sources: []\n",
-                "sinks:\n  - {id: sink, name: '*.execute', arg: 0, kind: sql, severity: HIGH, cwe: CWE-89}\n",
+                "sinks:\n  - {id: sink, engine: taint, name: '*.execute', arg: 0, kind: sql, severity: HIGH, cwe: CWE-89}\n",
                 "sanitizers: []\n",
             )
 
@@ -290,7 +299,7 @@ class TaintSpecsTests(unittest.TestCase):
                 root,
                 "sources: []\n",
                 "sinks:\n"
-                "  - {id: sink, name: 'subprocess.*', arg: 0, kind: cmd, "
+                "  - {id: sink, engine: taint, name: 'subprocess.*', arg: 0, kind: cmd, "
                 "severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess]}\n",
                 "sanitizers: []\n",
             )
@@ -305,7 +314,7 @@ class TaintSpecsTests(unittest.TestCase):
                 root,
                 "sources: []\n",
                 "sinks:\n"
-                "  - {id: sink, name: dangerous, arg: any, kind: cmd, "
+                "  - {id: sink, engine: taint, name: dangerous, arg: any, kind: cmd, "
                 "severity: HIGH, cwe: CWE-78}\n",
                 "sanitizers:\n  - {id: sanitizer, name: clean, neutralizes: [cmd, xss]}\n",
             )

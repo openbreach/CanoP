@@ -1,4 +1,5 @@
-# expect: flask.redirect@11
+# expect: flask.redirect@12
+# scope: inter-function
 from flask import redirect as go_to
 class Payload:
     def __init__(self, value):

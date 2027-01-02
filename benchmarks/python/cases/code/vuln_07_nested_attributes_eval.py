@@ -1,4 +1,5 @@
-# expect: CANOP-TAINT-CODE-INJECTION@10
+# expect: CANOP-TAINT-CODE-INJECTION@11
+# scope: inter-function
 class Payload:
     def __init__(self, value):
         self.data = value

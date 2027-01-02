@@ -1,4 +1,5 @@
-# expect: flask.render_template_string@8
+# expect: flask.render_template_string@9
+# scope: inter-function
 from flask import render_template_string
 def read_user_value():
     return input()

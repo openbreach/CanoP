@@ -17,19 +17,20 @@ CanoP's Python taint engine reports untrusted data that reaches a dangerous call
 For example, a sink looks like this:
 
 ```yaml
-  - {id: py.system, name: os.system, arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [os]}
+  - {id: py.system, engine: taint, name: os.system, arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [os]}
 ```
 
+- `engine` is always `taint` here. Problems that depend on where data comes from belong in these files, never in `checks.yml`, which would report them even when the data is safe.
 - `arg` is the position of the dangerous argument, `any`, or `receiver` for methods of a path object such as `Path(x).read_text()`. Add `keyword` if the argument can also be passed by name.
 - `kind` is one of `code`, `cmd`, `sql`, `path`, `ssrf`, `xss`, `deser`, or `redirect`.
 
-Add one vulnerable and one safe case under `benchmarks/python/cases/`, then run `python benchmarks/python/run.py --check-v2`.
+Add one vulnerable and one safe case under `benchmarks/python/cases/`, as described in the [benchmark README](benchmarks/python/README.md), then run `python benchmarks/python/run.py --check-v2`.
 
 Write entries from the library's own documentation. Do not copy or adapt rules from other scanners, including the Semgrep registry; their licenses may not allow it.
 
 ## Adding Another Check
 
-Secrets, cryptography, and settings checks are described in `canop/rules/checks.yml`. To report a function or constant wherever it is used, add its full name under `calls` or `references`. Checks that need more context are written in `canop/checks/runner.py`.
+Secrets, cryptography, and settings checks are described in `canop/rules/checks.yml`, with `engine: pattern`. To report a function or constant wherever it is used, add its full name under `calls` or `references`. Checks that need more context are written in `canop/checks/runner.py`.
 
 Every check needs a vulnerable example and a safe look-alike in `tests/test_checks.py`.
 

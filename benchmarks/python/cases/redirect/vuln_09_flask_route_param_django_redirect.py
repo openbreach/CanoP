@@ -1,4 +1,5 @@
-# expect: django.redirect@7
+# expect: django.redirect@8
+# scope: intra
 from django.shortcuts import redirect
 from flask import Flask
 app = Flask(__name__)

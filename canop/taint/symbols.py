@@ -58,6 +58,7 @@ class SymbolTable:
         self.class_by_node: Dict[int, ClassInfo] = {}
         self.property_names: Set[str] = set()
         self._families: Dict[str, Tuple[str, ...]] = {}
+        self._members: Dict[str, Set[str]] = {}
         self._collect(module, "", "", "")
         self.module_names = _bound_names(module) | {
             name for name in (*self.functions, *self.classes) if "." not in name
@@ -112,6 +113,23 @@ class SymbolTable:
             if method is not None:
                 return method
         return ""
+
+    def members(self, class_name: str) -> Set[str]:
+        """Return the names a class and its in-file relatives define or assign."""
+        if class_name not in self._members:
+            names: Set[str] = set()
+            for related in self.family(class_name):
+                info = self.classes[related]
+                names.update(info.methods)
+                for statement in class_body(info.node):
+                    names |= _bound_names(statement)
+                names.update(
+                    node.attr
+                    for node in ast.walk(info.node)
+                    if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store)
+                )
+            self._members[class_name] = names
+        return self._members[class_name]
 
     def _collect(self, parent: ast.AST, prefix: str, owner: str, encloser: str) -> None:
         for node in ast.iter_child_nodes(parent):

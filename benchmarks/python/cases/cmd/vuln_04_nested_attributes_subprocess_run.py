@@ -1,4 +1,5 @@
-# expect: CANOP-TAINT-COMMAND-INJECTION@11
+# expect: CANOP-TAINT-COMMAND-INJECTION@12
+# scope: inter-function
 import subprocess as process
 class Payload:
     def __init__(self, value):

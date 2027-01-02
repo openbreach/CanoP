@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from canop.dedupe import merge_findings
 from canop.ignore import _is_ignored, _is_test_file, _load_ignore_patterns
 
 logger = logging.getLogger("canop.scanner")
@@ -465,18 +466,7 @@ def run_scan(
             v2_findings = analyzer.analyze_files(path_obj, changed_files=changed_files)
             framework_handler_count = analyzer.framework_handler_count
 
-            if taint_engine == "both":
-                merged = {
-                    (item["rule_id"], item["path"], item["line"]): item for item in legacy_findings
-                }
-                merged.update(
-                    {(item["rule_id"], item["path"], item["line"]): item for item in v2_findings}
-                )
-                taint_findings = list(merged.values())
-            else:
-                taint_findings = legacy_findings + v2_findings
-
-            for taint_finding in taint_findings:
+            for taint_finding in merge_findings(legacy_findings + v2_findings):
                 is_taint = taint_finding["engine"] != "checks"
                 findings.append(
                     Finding(

@@ -26,14 +26,22 @@ class ImportMap:
                     else:
                         root = item.name.split(".", 1)[0]
                         aliases[root] = root
-            elif isinstance(statement, ast.ImportFrom) and statement.level == 0:
-                if not statement.module:
-                    continue
-                imports.add(statement.module)
+            elif isinstance(statement, ast.ImportFrom):
+                # Relative imports keep their leading dots, as in ``.db.connect``.
+                prefix = "." * statement.level
+                if statement.module:
+                    prefix += statement.module + "."
+                    if not statement.level:
+                        imports.add(statement.module)
                 for item in statement.names:
                     if item.name == "*":
                         continue
-                    aliases[item.asname or item.name] = f"{statement.module}.{item.name}"
+                    name = item.asname or item.name
+                    if statement.level:
+                        # Often the fallback for a library that is not installed.
+                        aliases.setdefault(name, prefix + item.name)
+                    else:
+                        aliases[name] = prefix + item.name
         return cls(aliases, imports)
 
     def resolve(self, dotted: str) -> str:
@@ -84,6 +92,10 @@ _SAFE_FASTAPI_ANNOTATIONS = {
     "float",
     "bool",
     "UUID",
+    "UUID1",
+    "UUID3",
+    "UUID4",
+    "UUID5",
     "Enum",
     "datetime",
 }
