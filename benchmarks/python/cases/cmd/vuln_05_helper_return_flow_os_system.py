@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-COMMAND-INJECTION@9
+# expect: py.system@9
 # scope: inter-function
 import os
 def read_user_value():

@@ -1,8 +1,8 @@
 # Contributing to CanoP
 
-First off, thank you for considering contributing to CanoP! 
+First off, thank you for considering contributing to CanoP!
 
-Since CanoP targets AI-generated code vulnerabilities, **we heavily rely on the community** to help us track the new and creative ways that LLMs write insecure code. 
+Since CanoP targets AI-generated code vulnerabilities, **we heavily rely on the community** to help us track the new and creative ways that LLMs write insecure code.
 
 Most detection changes only need a short YAML entry, not engine code.
 
@@ -21,8 +21,12 @@ For example, a sink looks like this:
 ```
 
 - `engine` is always `taint` here. Problems that depend on where data comes from belong in these files, never in `checks.yml`, which would report them even when the data is safe.
-- `arg` is the position of the dangerous argument, `any`, or `receiver` for methods of a path object such as `Path(x).read_text()`. Add `keyword` if the argument can also be passed by name.
-- `kind` is one of `code`, `cmd`, `sql`, `path`, `ssrf`, `xss`, `deser`, or `redirect`.
+- `id` is the rule name that users see in reports and write in `# canop: ignore[...]` comments.
+- `arg` is the position of the dangerous argument, `any`, or `receiver` for methods of a path object such as `Path(x).read_text()`. Add `keyword` if the argument can also be passed by name; it can be a list if libraries use different names.
+- `kind` is one of `code`, `cmd`, `sql`, `path`, `ssrf`, `xss`, `deser`, `redirect`, `ldap`, `template`, or `xpath`.
+- `requires_import` lists modules, one of which the file must import. Names that start with `*.` match a method of any object, so they need this or a `condition`.
+- `condition` is an optional extra check, implemented in `_condition_matches` in `canop/taint/transfer.py`. For example, `shell_or_string` ignores commands passed as a list.
+- `confidence` is `HIGH` unless set to `MEDIUM` or `LOW`, for calls that are often harmless.
 
 Add one vulnerable and one safe case under `benchmarks/python/cases/`, as described in the [benchmark README](benchmarks/python/README.md), then run `python benchmarks/python/run.py --check-v2`.
 
@@ -39,7 +43,7 @@ Every check needs a vulnerable example and a safe look-alike in `tests/test_chec
 If you'd like to contribute to the core CLI engine (`canop/`):
 
 1. Clone the repository.
-2. For the CLI, run `pip install -r requirements.txt`.
+2. Run `pip install -e .` with Python 3.11 or newer.
 3. The core scanning logic is located in `canop/scanner.py` and `canop/taint/`.
 4. Ensure the tool does not crash and remains an offline-first dependency.
 5. Run `python -m unittest discover -s tests -v` before opening a pull request.
@@ -69,7 +73,6 @@ If you forgot it on your last commit, run `git commit --amend -s --no-edit`.
 ## Submitting Pull Requests
 
 - Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
-
 - Keep PRs focused on a single feature or rule group.
 - If adding a rule, include a small example in the PR description of the vulnerable code you are trying to catch.
 - Include or update a regression test for behavior changes.

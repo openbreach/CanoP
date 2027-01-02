@@ -1,3 +1,4 @@
-"""CanoP - AI Code Security Scanner"""
+"""CanoP package."""
 
-__version__ = "0.3.5"
+# The only place where the version is defined; setup.py reads it from here.
+__version__ = "0.4.0.dev0"

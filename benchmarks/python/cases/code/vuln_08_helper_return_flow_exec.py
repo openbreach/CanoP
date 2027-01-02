@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-CODE-INJECTION@8
+# expect: py.exec@8
 # scope: inter-function
 def read_user_value():
     return input()

@@ -32,14 +32,28 @@ These were scanned only after the changes above were finished, so they are a fai
 | [Open WebUI](https://github.com/open-webui/open-webui) | `8f8ff29b` | 165,636 | 28 | 8 |
 | [CTFd](https://github.com/CTFd/CTFd) | `177ba667` | 52,223 | 8 | 6 |
 
-That is 17 false positives in 385,343 lines, or about one in 23,000. Their causes are not fixed yet:
+That is 17 false positives in 385,343 lines, or about one in 23,000.
 
+## After adding more library calls
+
+Later, CanoP learned many more calls, such as `aiohttp` requests and FastAPI file and redirect
+responses. The same commits were scanned again, with Python 3.14 because Mealie uses its syntax.
+The new false positives in NetBox, Mealie, and Open WebUI were used to improve CanoP, so only
+Paperless-ngx and CTFd are still a fair measure: 7 in 219,707 lines, or about one in 31,000.
+
+| Project | Findings |
+| --- | ---: |
+| NetBox, Redash, Mealie | 0 |
+| Paperless-ngx | 1 |
+| CTFd | 6 |
+| Open WebUI | 7 |
+
+None of these 14 is a vulnerability either:
+
+- Checks that are not understood: `isidentifier()`, a folder listing used as an allowlist, a check on a repeated expression instead of a variable, and a custom check for redirect paths (6).
 - File name helpers that are not modeled: `werkzeug.utils.safe_join` and `pathvalidate.sanitize_filename` (3).
-- Checks that are not understood: `isidentifier()`, a folder listing used as an allowlist, and a check on a repeated expression instead of a variable (5).
-- SQLAlchemy queries built by a helper function in the same file (2).
-- A fixed host that comes from a constant and is passed through a helper function (2).
-- Paths built from a hash, a generated ID, or the last part of a URL (3).
-- `.get()` on a dictionary mistaken for an HTTP request (1).
+- Requests to a URL that an administrator enters, which Open WebUI allows on purpose (3).
+- A path built from the last part of a URL (1).
 - A command-line script that writes to the path it was given (1).
 
 ## Other checks

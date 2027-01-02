@@ -21,7 +21,7 @@ What code is the AI generating that we need to catch?
 **Proposed Source, Sink, or Sanitizer (Optional but highly appreciated!)**
 See CONTRIBUTING.md for the format:
 ```yaml
-  - {id: ..., name: ..., arg: 0, kind: ..., severity: ..., cwe: CWE-..., requires_import: [...]}
+  - {id: ..., engine: taint, name: ..., arg: 0, kind: ..., severity: ..., cwe: CWE-..., requires_import: [...]}
 ```
 
 **What prompt should the user give their LLM to fix this?**

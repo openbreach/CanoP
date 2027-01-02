@@ -22,6 +22,10 @@ class Context:
         return self.aliases[root] + (separator + suffix if separator else "")
 
 
+def match_sink(specs, dotted, context):
+    return next(specs.match_sinks(dotted, context), None)
+
+
 def write_catalog(root, sources, sinks, sanitizers):
     (root / "taint-sources.yml").write_text(sources, encoding="utf-8")
     (root / "taint-sinks.yml").write_text(sinks, encoding="utf-8")
@@ -52,7 +56,7 @@ class TaintSpecsTests(unittest.TestCase):
         self.assertIn("exec", sink_names)
         self.assertIn("os.system", sink_names)
         self.assertIn("os.popen", sink_names)
-        self.assertIn("*.run", sink_names)
+        self.assertIn("subprocess.run", sink_names)
         self.assertIn("*.execute", sink_names)
 
     def test_catalog_entries_have_required_metadata_and_unique_ids(self):
@@ -98,11 +102,11 @@ class TaintSpecsTests(unittest.TestCase):
         )
 
         source = self.specs.match_source("system.argv", "attr", imports)
-        sink = self.specs.match_sink("operating_system.system", imports)
+        sink = match_sink(self.specs, "operating_system.system", imports)
 
         self.assertEqual(source.id, "py.argv")
         self.assertEqual(sink.id, "py.system")
-        self.assertIsNone(self.specs.match_sink("os.system", Context()))
+        self.assertIsNone(match_sink(self.specs, "os.system", Context()))
 
     def test_source_matching_honors_kind_and_required_parameter(self):
         context = Context(params={"request"})
@@ -124,10 +128,11 @@ class TaintSpecsTests(unittest.TestCase):
     def test_parameter_shadowing_prevents_builtin_and_sink_matches(self):
         context = Context(imports={"subprocess"}, params={"eval"})
 
-        self.assertIsNone(self.specs.match_sink("eval", context))
+        self.assertIsNone(match_sink(self.specs, "eval", context))
         self.assertIsNone(self.specs.match_source("input", "call", Context(params={"input"})))
         self.assertIsNone(
-            self.specs.match_sink(
+            match_sink(
+                self.specs,
                 "sp.run",
                 Context(
                     imports={"subprocess"},
@@ -178,17 +183,18 @@ class TaintSpecsTests(unittest.TestCase):
     def test_wildcard_sinks_require_the_corresponding_import(self):
         missing_import = Context()
 
-        found = self.specs.match_sink(
-            "sp.run", Context(imports={"subprocess"}, aliases={"sp": "subprocess"})
+        found = match_sink(
+            self.specs, "sp.run", Context(imports={"subprocess"}, aliases={"sp": "subprocess"})
         )
         self.assertEqual(found.id, "py.subprocess.run")
-        self.assertIsNone(self.specs.match_sink("sp.run", missing_import))
-        inferred = self.specs.match_sink("cursor.execute", Context(imports={"requests"}))
+        self.assertIsNone(match_sink(self.specs, "sp.run", missing_import))
+        inferred = match_sink(self.specs, "cursor.execute", Context(imports={"requests"}))
         self.assertEqual(inferred.id, "py.sql.execute.inferred")
         self.assertEqual(inferred.condition, "sql_evidence")
         self.assertEqual(inferred.confidence, "MEDIUM")
         self.assertIsNotNone(
-            self.specs.match_sink(
+            match_sink(
+                self.specs,
                 "cursor.execute",
                 Context(imports={"sqlite3"}, params={"cursor"}),
             )
@@ -197,7 +203,7 @@ class TaintSpecsTests(unittest.TestCase):
     def test_sink_conditions_and_argument_selection_are_preserved(self):
         context = Context(imports={"subprocess"})
 
-        found = self.specs.match_sink("subprocess.run", context)
+        found = match_sink(self.specs, "subprocess.run", context)
 
         self.assertEqual(found.condition, "shell_or_string")
         self.assertEqual(found.arg, 0)
@@ -239,7 +245,7 @@ class TaintSpecsTests(unittest.TestCase):
                 "taint-sanitizers.yml",
             )
         )
-        self.assertLess(total_size, 40 * 1024)
+        self.assertLess(total_size, 48 * 1024)
 
     def test_malformed_yaml_reports_file_and_line(self):
         with tempfile.TemporaryDirectory() as temp_dir:

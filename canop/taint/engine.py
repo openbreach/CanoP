@@ -4,14 +4,15 @@ import ast
 import logging
 import os
 import time
+import tokenize
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from ..checks import run_checks
 from ..dedupe import merge_findings
-from ..ignore import _has_ignore_comment, _is_ignored, _load_ignore_patterns
+from ..files import FileList, find_files
 from .cfg import CFGBuilder, Edge
 from .external import NoSummaries, ProjectFile, ProjectModules, SummaryProvider
 from .guards import refine_edge
@@ -44,28 +45,6 @@ _WEB_FRAMEWORKS = {
 }
 # Starting worker processes costs more than it saves below this much source code.
 _PARALLEL_BYTES = 400_000
-_IGNORED_DIRS = {
-    ".git",
-    ".venv",
-    "venv",
-    "__pycache__",
-    "build",
-    "dist",
-    "node_modules",
-}
-_LEGACY_RULE_IDS = {
-    "eval": "CANOP-TAINT-CODE-INJECTION",
-    "exec": "CANOP-TAINT-CODE-INJECTION",
-    "os.system": "CANOP-TAINT-COMMAND-INJECTION",
-    "os.popen": "CANOP-TAINT-COMMAND-INJECTION",
-    "subprocess.run": "CANOP-TAINT-COMMAND-INJECTION",
-    "subprocess.call": "CANOP-TAINT-COMMAND-INJECTION",
-    "subprocess.check_call": "CANOP-TAINT-COMMAND-INJECTION",
-    "subprocess.check_output": "CANOP-TAINT-COMMAND-INJECTION",
-    "subprocess.Popen": "CANOP-TAINT-COMMAND-INJECTION",
-    "cursor.execute": "CANOP-TAINT-SQL-INJECTION",
-    "connection.execute": "CANOP-TAINT-SQL-INJECTION",
-}
 _TEXT_ANNOTATIONS = {"Any", "AnyStr", "str"}
 _PATH_PROBES = {
     "py.os.path.exists",
@@ -75,7 +54,7 @@ _PATH_PROBES = {
     "py.pathlib.is_file",
     "py.pathlib.is_dir",
 }
-_CATEGORY_BY_KIND = {
+CATEGORY_BY_KIND = {
     "code": "code-injection",
     "cmd": "command-injection",
     "sql": "sql-injection",
@@ -88,7 +67,7 @@ _CATEGORY_BY_KIND = {
     "template": "template-injection",
     "xpath": "xpath-injection",
 }
-_FIX_HINT_BY_KIND = {
+FIX_HINT_BY_KIND = {
     "code": "Avoid dynamic code execution; use structured parsing or dispatch.",
     "cmd": "Pass command arguments as a list and keep shell=False.",
     "sql": "Use parameter placeholders and pass values separately.",
@@ -140,13 +119,10 @@ def _may_be_text(annotation: Optional[ast.expr]) -> bool:
     )
 
 
-def _is_suppressed(finding: dict, lines: List[str]) -> bool:
-    places = {finding["line"], (finding["sink"] or finding)["line"]}
-    return any(
-        _has_ignore_comment(lines[line - 1], finding["rule_id"])
-        for line in places
-        if 0 < line <= len(lines)
-    )
+def read_source(path: Path) -> str:
+    """Read a Python file using the encoding it declares."""
+    with tokenize.open(path) as file:
+        return file.read()
 
 
 class _MessageCollector(logging.Handler):
@@ -175,12 +151,18 @@ def _start_worker(
     package.propagate = False
 
 
-def _run_worker(task: Tuple[Path, str]) -> Tuple[List[dict], int, List[str]]:
+def _run_worker(task: Tuple[Path, str]) -> Tuple[List[dict], int, Dict[str, str], List[str]]:
     assert _worker is not None
     _worker.framework_handler_count = 0
+    _worker.skipped_files = {}
     _worker_messages.messages = []
     findings = _worker._analyze_file(*task)
-    return findings, _worker.framework_handler_count, _worker_messages.messages
+    return (
+        findings,
+        _worker.framework_handler_count,
+        _worker.skipped_files,
+        _worker_messages.messages,
+    )
 
 
 class TaintEngine:
@@ -207,6 +189,7 @@ class TaintEngine:
         self.provider = provider or NoSummaries()
         self._modules: Optional[ProjectModules] = None
         self.framework_handler_count = 0
+        self.skipped_files: Dict[str, str] = {}  # Reasons by path.
         self.specs = (
             None
             if taint_mode == "fast"
@@ -217,32 +200,19 @@ class TaintEngine:
         )
 
     def analyze_files(self, root: Path, changed_files: Optional[Set[str]] = None) -> List[dict]:
+        """Analyze a folder's Python files, or only the given ones."""
+        return self.find(find_files(Path(root), only=changed_files))
+
+    def find(self, files: FileList, on_file: Optional[Callable[[str], None]] = None) -> List[dict]:
+        """Analyze the listed files. Ignore comments are left to the caller."""
+        self.framework_handler_count = 0
+        self.skipped_files = {}
         if self.taint_mode == "fast" and not self.checks:
             return []
-
-        self.framework_handler_count = 0
-        root = Path(root).resolve()
-        self._modules = ProjectModules(root)
-        ignore_patterns = _load_ignore_patterns(root)
-        changed = (
-            None
-            if changed_files is None
-            else {self._normalize_path(path) for path in changed_files}
-        )
-        tasks: List[Tuple[Path, str]] = []
-
-        for path in sorted(root.rglob("*.py")):
-            if any(part in _IGNORED_DIRS for part in path.relative_to(root).parts):
-                continue
-            rel_path = path.relative_to(root).as_posix()
-            if changed is not None and self._normalize_path(rel_path) not in changed:
-                continue
-            if ignore_patterns and _is_ignored(rel_path, ignore_patterns):
-                continue
-            tasks.append((path, rel_path))
-
+        self._modules = ProjectModules(files.root)
+        tasks = [(files.root / path, path) for path in files.paths]
         return sorted(
-            self._analyze_tasks(tasks),
+            self._analyze_tasks(tasks, on_file or (lambda path: None)),
             key=lambda finding: (
                 finding["path"],
                 finding["line"],
@@ -251,17 +221,25 @@ class TaintEngine:
             ),
         )
 
-    def _analyze_tasks(self, tasks: List[Tuple[Path, str]]) -> List[dict]:
+    def _analyze_tasks(
+        self, tasks: List[Tuple[Path, str]], on_file: Callable[[str], None]
+    ) -> List[dict]:
         jobs = min(_MAX_JOBS, (os.cpu_count() or 1) // 2, len(tasks)) if self.parallel else 1
         if jobs > 1:
             sizes = {path: path.stat().st_size for path, _ in tasks if path.is_file()}
             if sum(sizes.values()) >= _PARALLEL_BYTES:
                 # Start with the largest files so that no worker finishes long after the rest.
                 tasks = sorted(tasks, key=lambda task: -sizes.get(task[0], 0))
-                return self._analyze_in_processes(tasks, jobs)
-        return [finding for task in tasks for finding in self._analyze_file(*task)]
+                return self._analyze_in_processes(tasks, jobs, on_file)
+        findings: List[dict] = []
+        for path, rel_path in tasks:
+            on_file(rel_path)
+            findings.extend(self._analyze_file(path, rel_path))
+        return findings
 
-    def _analyze_in_processes(self, tasks: List[Tuple[Path, str]], jobs: int) -> List[dict]:
+    def _analyze_in_processes(
+        self, tasks: List[Tuple[Path, str]], jobs: int, on_file: Callable[[str], None]
+    ) -> List[dict]:
         findings: List[dict] = []
         # Forking would copy the caller's logging setup and could deadlock on its threads.
         with ProcessPoolExecutor(
@@ -270,28 +248,32 @@ class TaintEngine:
             initializer=_start_worker,
             initargs=(self.taint_mode, self.checks, self.provider, self._modules),
         ) as pool:
-            for found, handlers, messages in pool.map(_run_worker, tasks):
+            results = pool.map(_run_worker, tasks)
+            for (_, rel_path), (found, handlers, skipped, messages) in zip(tasks, results):
+                on_file(rel_path)
                 findings.extend(found)
                 self.framework_handler_count += handlers
+                self.skipped_files.update(skipped)
                 for message in messages:
                     logger.warning("%s", message)
         return findings
 
     def _analyze_file(self, path: Path, rel_path: str) -> List[dict]:
         try:
-            source = path.read_text(encoding="utf-8")
+            source = read_source(path)
             tree = ast.parse(source, filename=str(path))
         except Exception as exc:
             line = getattr(exc, "lineno", None)
             suffix = f":{line}" if line else ""
+            self.skipped_files[rel_path] = f"could not be parsed: {exc}"
             logger.warning("analysis_skipped %s%s: %s", rel_path, suffix, exc)
             return []
 
-        lines = source.splitlines()
+        lines = source.split("\n")
         findings = self._taint_findings(tree, rel_path, lines) if self.specs else []
         if self.checks:
             findings = merge_findings(findings + run_checks(source, tree, rel_path, findings))
-        return [finding for finding in findings if not _is_suppressed(finding, lines)]
+        return findings
 
     def _taint_findings(self, tree: ast.Module, rel_path: str, lines: List[str]) -> List[dict]:
         assert self.specs is not None and self._modules is not None
@@ -439,7 +421,6 @@ class TaintEngine:
         sink_name = context.resolve(dotted)
         if finding.trace_sink_name is not None:
             sink_name = finding.trace_sink_name
-        rule_id = _LEGACY_RULE_IDS.get(sink_name, finding.spec.id)
         source_specs = [
             spec
             for spec in context.specs.sources
@@ -487,17 +468,18 @@ class TaintEngine:
             )
         snippet = "\n".join(lines[max(0, line - 2) : min(len(lines), line + 1)])
         return {
-            "rule_id": rule_id,
+            # The same call keeps its name when only the evidence for it differs.
+            "rule_id": finding.spec.id.removesuffix(".inferred"),
             "path": rel_path,
             "line": line,
             "col": col,
             "severity": finding.spec.severity,
             "confidence": confidence,
-            "category": _CATEGORY_BY_KIND[finding.spec.kind],
+            "category": CATEGORY_BY_KIND[finding.spec.kind],
             "message": message,
             "snippet": snippet,
             "cwe": finding.spec.cwe,
-            "fix_hint": _FIX_HINT_BY_KIND[finding.spec.kind],
+            "fix_hint": FIX_HINT_BY_KIND[finding.spec.kind],
             "source": {"kind": item.label, "line": item.origin.line},
             "sink": {
                 "kind": sink_name,
@@ -536,7 +518,3 @@ class TaintEngine:
         if 1 <= step.line <= len(lines):
             serialized["snippet"] = lines[step.line - 1].strip()
         return serialized
-
-    @staticmethod
-    def _normalize_path(path: str) -> str:
-        return str(path).replace("\\", "/").removeprefix("./")

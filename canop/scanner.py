@@ -1,259 +1,67 @@
 """
 CanoP Static Analysis Scanner
 ------------------------------
-Taint-based security scanner targeting vulnerabilities commonly introduced
-by AI code-generation tools (Copilot, ChatGPT, etc.).
-
-Supports: Python
-Output: structured findings list compatible with SARIF conversion.
+Finds the Python files of a project, runs the analyzers on them, and scores the result.
+The findings are plain dicts that can be exported as JSON or SARIF.
 """
 
-import hashlib
 import logging
 import os
-import re
-import time
-from dataclasses import asdict, dataclass, field
+import subprocess
+import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional
+from time import perf_counter
+from typing import Callable, Dict, Iterable, List, Optional, Set
 
+from canop import __version__
+from canop.config import load_config
 from canop.dedupe import merge_findings
-from canop.ignore import _is_ignored, _is_test_file, _load_ignore_patterns
+from canop.files import find_files, scan_root
+from canop.ignore import drop_ignored, is_test_file
+from canop.python_taint import PythonTaintAnalyzer
+from canop.taint.engine import TaintEngine, read_source
 
 logger = logging.getLogger("canop.scanner")
 
-# ───────────────────────────── data models ──────────────────────────────
+SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")  # From worst to least.
+CONFIDENCES = ("LOW", "MEDIUM", "HIGH")
+_SEVERITY_WEIGHTS = {"CRITICAL": 25, "HIGH": 10, "MEDIUM": 4, "LOW": 1, "INFO": 0}
+_ENGINE_LABELS = {"legacy": "taint", "v2": "taint-v2", "both": "taint+taint-v2"}
 
 
-@dataclass
-class Finding:
-    rule_id: str
-    path: str
-    line: int
-    col: int
-    severity: str  # CRITICAL | HIGH | MEDIUM | LOW | INFO
-    confidence: str  # HIGH | MEDIUM | LOW
-    category: str  # e.g. "injection", "crypto", "secrets"
-    message: str
-    snippet: str = ""
-    cwe: Optional[str] = None
-    fix_hint: Optional[str] = None
-    prescription: Optional[dict] = None
-    source: Optional[dict] = None
-    sink: Optional[dict] = None
-    trace: List[dict] = field(default_factory=list)
-    engine: str = "regex"
-    taint_mode: Optional[str] = None
+def _git(root: Path, *arguments: str) -> Set[str]:
+    """Run a Git command that prints file names relative to ``root``."""
+    # A scanned repository must not be able to start programs through its own settings.
+    command = ["git", "-c", "core.fsmonitor=false", *arguments, "-z"]
+    output = subprocess.run(command, cwd=root, capture_output=True, check=True).stdout
+    return {os.fsdecode(name) for name in output.split(b"\0") if name}
 
 
-@dataclass
-class ScanSummary:
-    scan_id: str
-    scanned_at: str
-    path: str
-    files_scanned: int
-    lines_scanned: int
-    duration_ms: int
-    findings: List[Finding] = field(default_factory=list)
-    severity_counts: dict = field(
-        default_factory=lambda: {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
-    )
-
-
-# ───────────────────────────── rule engine ──────────────────────────────
-# Optional line-based regex rules live in canop/rules/*.yml under a top-level
-# `rules` list. Taint sources, sinks, and sanitizers are loaded separately by
-# canop.taint.specs.
-
-_LANG_TO_EXT = {
-    "python": {".py"},
-    "javascript": {".js", ".jsx"},
-    "typescript": {".ts", ".tsx"},
-    "java": {".java"},
-    "go": {".go"},
-    "ruby": {".rb"},
-    "csharp": {".cs"},
-    "php": {".php"},
-    "html": {".html"},
-    "json": {".json"},
-    "yaml": {".yml", ".yaml"},
-    "bash": {".sh", ".bash"},
-    "generic": None,
-}
-
-_SEV_MAP = {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}
-
-
-def _load_rules_from_yaml() -> list:
-    """
-    Load all regex rules from the bundled rules directory.
-    Converts each rule with a `pattern-regex` field into an executable
-    internal rule dict compatible with the scanning loop.
-    """
-    rules_dir = Path(__file__).parent / "rules"
-    if not rules_dir.exists():
-        logger.warning("Rules directory not found: %s", rules_dir)
-        return []
-
+def _get_changed_files(root: Path) -> Set[str]:
+    """Return files below ``root`` that differ from the last commit, or are not in Git."""
     try:
-        import yaml
-    except ImportError:
-        logger.warning("PyYAML not installed — cannot load YAML rules")
-        return []
-
-    rules = []
-    for yml_file in sorted(rules_dir.glob("*.yml")):
+        new = _git(root, "ls-files", "--others", "--exclude-standard")
         try:
-            data = yaml.safe_load(yml_file.read_text(encoding="utf-8"))
-            if not data or "rules" not in data:
-                continue
-            for rule in data["rules"]:
-                pattern = rule.get("pattern-regex")
-                if not pattern:
-                    logger.warning(
-                        "Rule %s in %s has no pattern-regex and was skipped",
-                        rule.get("id", "unknown"),
-                        yml_file.name,
-                    )
-                    continue
-
-                # Map languages → file extensions
-                langs = set()
-                for lang in rule.get("languages", []):
-                    exts = _LANG_TO_EXT.get(lang)
-                    if exts:
-                        langs.update(exts)
-                    elif lang == "generic":
-                        langs = None
-                        break
-
-                meta = rule.get("metadata", {})
-                rule_severity = rule.get("severity", "WARNING")
-                severity = meta.get("canop_severity", _SEV_MAP.get(rule_severity, "MEDIUM"))
-                category = meta.get("category", "security")
-
-                # Build a clean rule ID from the dotted YAML id
-                raw_id = rule.get("id", "unknown")
-                parts = raw_id.split(".")
-                short = parts[-1] if len(parts) > 1 else raw_id
-                rule_id = f"CANOP-{short}".upper().replace("_", "-")
-
-                msg = rule.get("message", "Security issue detected")
-                # Collapse multi-line YAML messages
-                if isinstance(msg, str):
-                    msg = " ".join(msg.split())
-
-                rules.append(
-                    {
-                        "id": rule_id,
-                        "pattern": pattern,
-                        "severity": severity,
-                        "confidence": meta.get("confidence", "MEDIUM"),
-                        "category": category,
-                        "langs": langs,
-                        "message": msg,
-                        "cwe": meta.get("cwe"),
-                        "fix": meta.get("fix"),
-                        "prescription": meta.get("prescription"),
-                        # Credentials are usually quoted string values, including
-                        # when they are accidentally left in comments.
-                        "skip_in_strings": meta.get("skip_in_strings", category != "secrets"),
-                    }
-                )
-        except Exception as exc:
-            logger.debug("Failed to load %s: %s", yml_file.name, exc)
-
-    logger.info("Loaded %d rules from %s", len(rules), rules_dir)
-    return rules
+            return new | _git(root, "diff", "--name-only", "--relative", "--no-ext-diff", "HEAD")
+        except subprocess.CalledProcessError:
+            # Nothing was committed yet, so every file is new.
+            return new | _git(root, "ls-files", "--cached")
+    except FileNotFoundError as exc:
+        raise RuntimeError("--changed needs Git, which is not installed") from exc
+    except subprocess.CalledProcessError as exc:
+        reason = exc.stderr.decode(errors="replace").strip().splitlines()
+        detail = f" ({reason[0]})" if reason else ""
+        raise RuntimeError(f"--changed only works in a Git repository{detail}") from exc
 
 
-# Load rules at module init — all rules are defined in canop/rules/*.yml
-_RULES = _load_rules_from_yaml()
-
-# ── File extensions to scan ────────────────────────────────────────────
-SCANNABLE_EXTENSIONS = {".py"}
-
-SKIP_DIRS = {
-    "node_modules",
-    ".git",
-    "__pycache__",
-    ".venv",
-    "venv",
-    "env",
-    ".tox",
-    ".mypy_cache",
-    ".pytest_cache",
-    "dist",
-    "build",
-    ".next",
-    ".nuxt",
-    "target",
-    "bin",
-    "obj",
-    ".idea",
-    ".vscode",
-    "vendor",
-}
-
-MAX_FILE_SIZE = 1_048_576  # 1 MB — skip huge generated files
-
-# ───────────────────────────── inline ignore ───────────────────────────
-
-_IGNORE_MARKER = re.compile(r"canop:\s*ignore", re.IGNORECASE)
+def _count_severities(findings: Iterable[dict]) -> Dict[str, int]:
+    counts = Counter(finding["severity"] for finding in findings)
+    return {severity: counts[severity] for severity in SEVERITIES}
 
 
-def _line_has_ignore_marker(line: str) -> bool:
-    """Check if a line contains `# canop:ignore` or `// canop:ignore`."""
-    return bool(_IGNORE_MARKER.search(line))
-
-
-# ───────────────────────────── git diff ────────────────────────────────
-
-
-def _get_changed_files(scan_root: Path) -> Optional[set]:
-    """
-    Return the set of files changed relative to HEAD (staged + unstaged + untracked).
-    Returns None if not a git repo or git is unavailable.
-    """
-    import subprocess as _sp
-
-    try:
-        # Changed (staged + unstaged)
-        diff_out = _sp.check_output(
-            ["git", "diff", "--name-only", "HEAD"],
-            cwd=str(scan_root),
-            stderr=_sp.DEVNULL,
-            text=True,
-        )
-        # Untracked files
-        untracked_out = _sp.check_output(
-            ["git", "ls-files", "--others", "--exclude-standard"],
-            cwd=str(scan_root),
-            stderr=_sp.DEVNULL,
-            text=True,
-        )
-        files = set()
-        for line in (diff_out + untracked_out).strip().splitlines():
-            if line.strip():
-                files.add(line.strip().replace("/", os.sep))
-        return files
-    except (OSError, FileNotFoundError, ValueError):
-        return None
-
-
-# ───────────────────────────── security score ──────────────────────────
-
-_SEVERITY_WEIGHTS = {
-    "CRITICAL": 25,
-    "HIGH": 10,
-    "MEDIUM": 4,
-    "LOW": 1,
-    "INFO": 0,
-}
-
-
-def calculate_security_score(findings: list, lines_scanned: int) -> dict:
+def calculate_security_score(findings: List[dict]) -> dict:
     """
     Calculate a security score (0-100) and letter grade (A+ to F).
 
@@ -268,402 +76,134 @@ def calculate_security_score(findings: list, lines_scanned: int) -> dict:
 
     If any CRITICAL exists, score is capped at 49 (F).
     """
-    if not findings:
-        return {"score": 100, "grade": "A+"}
-
-    severity_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
-    for f in findings:
-        sev = f.severity if hasattr(f, "severity") else f.get("severity", "INFO")
-        severity_counts[sev] = severity_counts.get(sev, 0) + 1
-
-    penalty = sum(_SEVERITY_WEIGHTS.get(sev, 0) * count for sev, count in severity_counts.items())
-    score = max(0, 100 - penalty)
-
-    # CRITICAL findings cap the score at F
-    if severity_counts.get("CRITICAL", 0) > 0:
+    counts = _count_severities(findings)
+    score = max(0, 100 - sum(_SEVERITY_WEIGHTS[name] * count for name, count in counts.items()))
+    if counts["CRITICAL"]:
         score = min(score, 49)
-
-    # Grade mapping
-    if score == 100:
-        grade = "A+"
-    elif score >= 90:
-        grade = "A"
-    elif score >= 80:
-        grade = "B"
-    elif score >= 65:
-        grade = "C"
-    elif score >= 50:
-        grade = "D"
-    else:
-        grade = "F"
-
-    return {"score": score, "grade": grade}
+    limits = ((100, "A+"), (90, "A"), (80, "B"), (65, "C"), (50, "D"), (0, "F"))
+    return {"score": score, "grade": next(grade for lowest, grade in limits if score >= lowest)}
 
 
-# ───────────────────────────── scanner ─────────────────────────────────
-
-
-def _is_comment(line: str, ext: str) -> bool:
-    """
-    Detect whether a line is a comment (single-line only).
-    Returns True for obvious comment lines to reduce false positives.
-    Does NOT detect inline comments or multi-line block comments —
-    those are handled by _match_is_in_string for most practical cases.
-    """
-    stripped = line.lstrip()
-    if not stripped:
-        return True  # blank lines produce no findings anyway
-    if ext in {".py", ".rb", ".sh", ".bash", ".yml", ".yaml", ".toml", ".cfg", ".ini"}:
-        return stripped.startswith("#")
-    if ext in {".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".cs", ".php"}:
-        return stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*")
-    if ext == ".html":
-        return stripped.startswith("<!--")
-    return False
-
-
-def _match_is_in_string(line: str, match_start: int, ext: str = "") -> bool:
-    """
-    Heuristic: check whether `match_start` falls inside a string literal
-    (single-quoted, double-quoted, or backtick template literal).
-    Handles escaped quotes.
-
-    This prevents false positives from lines like:
-        print("eval() is dangerous")
-        console.log("password reset sent")
-        msg = "never use os.system()"
-    """
-    in_single = False
-    in_double = False
-    in_backtick = False
-    i = 0
-    while i < match_start and i < len(line):
-        ch = line[i]
-        if ch == "\\" and not in_backtick:
-            i += 2  # skip escaped character
-            continue
-        if ch == "`":
-            in_backtick = not in_backtick
-        elif ch == '"' and not in_single and not in_backtick:
-            in_double = not in_double
-        elif ch == "'" and not in_double and not in_backtick:
-            in_single = not in_single
-        i += 1
-    return in_single or in_double or in_backtick
-
-
-def _get_snippet(lines: list, line_idx: int, context: int = 1) -> str:
-    """Return the line plus surrounding context lines."""
-    start = max(0, line_idx - context)
-    end = min(len(lines), line_idx + context + 1)
-    return "\n".join(lines[start:end])
-
-
-# ─────────────────────── language breakdown helper ─────────────────────
-
-_EXT_TO_LANG: Dict[str, str] = {
-    ".py": "python",
-    ".js": "javascript",
-    ".ts": "typescript",
-    ".jsx": "javascript",
-    ".tsx": "typescript",
-    ".java": "java",
-    ".go": "go",
-    ".rb": "ruby",
-    ".cs": "csharp",
-    ".php": "php",
-    ".html": "html",
-}
-
-
-def _count_language_breakdown(findings_list: list) -> Dict[str, int]:
-    """Count findings per language based on file extension."""
-    breakdown: Dict[str, int] = {}
-    for f in findings_list:
-        fp = f.get("path", "") if isinstance(f, dict) else f.path
-        ext = Path(fp).suffix.lower()
-        lang = _EXT_TO_LANG.get(ext, "other")
-        breakdown[lang] = breakdown.get(lang, 0) + 1
-    return breakdown
-
-
-_CONFIDENCE_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
-_ENGINE_LABELS = {
-    "legacy": "taint",
-    "v2": "taint-v2",
-    "both": "taint+taint-v2",
-}
+def _drop_accepted(findings: List[dict], root: Path) -> List[dict]:
+    """Apply ``# canop: ignore`` comments."""
+    by_path: Dict[str, List[dict]] = {}
+    for finding in findings:
+        by_path.setdefault(finding["path"], []).append(finding)
+    return [
+        finding
+        for path, found in by_path.items()
+        for finding in drop_ignored(found, read_source(root / path).split("\n"))
+    ]
 
 
 def run_scan(
     path: str,
     changed_only: bool = False,
-    on_file: callable = None,
+    on_file: Optional[Callable[[str], None]] = None,
     taint_mode: str = "balanced",
     taint_engine: str = "v2",
     parallel: bool = False,
     min_confidence: str = "LOW",
 ) -> dict:
     """
-    Scan the directory tree at `path` for security vulnerabilities.
-    Returns a dict with `scan_id`, `summary`, `findings`, and `security_score`.
+    Scan a folder or a single Python file for security vulnerabilities.
 
-    Engine strategy:
-      1. Run Python taint analysis unless taint_mode is "fast", and check for
-         secrets, weak cryptography, and insecure settings.
-      2. Run any bundled regex rules.
-      3. Merge and deduplicate results.
+    Every scan checks for secrets, weak cryptography, and insecure settings. Taint
+    analysis also runs unless ``taint_mode`` is "fast". Files that match ``.canopignore``
+    or the ``ignore`` setting of ``.canop.yml`` are left out.
+
+    Returns a dict with the findings, their counts, and ``security_score`` and
+    ``security_grade``, which are None if no file could be analyzed.
 
     Args:
-        path: Directory to scan.
+        path: Folder or file to scan.
         changed_only: If True, only scan files changed in git.
         on_file: Optional callback(file_path) called for each file scanned (for progress).
+        taint_mode: fast, balanced, or deep.
         taint_engine: Python taint engine: legacy, v2, or both.
         parallel: Analyze large projects in several processes. Only use this from a
             program's main module, because workers import it again.
         min_confidence: Leave out findings below this confidence: LOW, MEDIUM, or HIGH.
     """
-    if taint_engine not in {"legacy", "v2", "both"}:
+    if taint_mode not in {"fast", "balanced", "deep"}:
+        raise ValueError("taint_mode must be fast, balanced, or deep")
+    if taint_engine not in _ENGINE_LABELS:
         raise ValueError("taint_engine must be legacy, v2, or both")
-    if min_confidence not in _CONFIDENCE_RANK:
+    if min_confidence not in CONFIDENCES:
         raise ValueError("min_confidence must be LOW, MEDIUM, or HIGH")
 
-    t0 = time.perf_counter()
-    path_obj = Path(path).resolve()
+    started = perf_counter()
+    root, file = scan_root(Path(path))
+    changed = _get_changed_files(root) if changed_only else None
+    files = find_files(root, only=changed, ignore=load_config(root).ignore, file=file)
 
-    findings: List[Finding] = []
-    files_scanned = 0
-    lines_scanned = 0
-    files_skipped_ignore = 0
-    framework_handler_count = 0
-    engine_used = "checks" if taint_mode == "fast" else _ENGINE_LABELS[taint_engine]
-
-    # Load .canopignore patterns
-    ignore_patterns = _load_ignore_patterns(path_obj)
-
-    # Git diff mode
-    changed_files = None
-    if changed_only:
-        changed_files = _get_changed_files(path_obj)
-
-    # ── Phase 1: Python analysis ─────────────────────────────────────────
-    if taint_mode in {"fast", "balanced", "deep"}:
-        legacy_findings = []
-        try:
-            if taint_mode != "fast" and taint_engine in {"legacy", "both"}:
-                from canop.python_taint import PythonTaintAnalyzer
-
-                legacy_findings = PythonTaintAnalyzer().analyze_files(
-                    path_obj,
-                    changed_files=changed_files,
-                )
-            from canop.taint.engine import TaintEngine
-
-            # The other checks run with every engine, and when taint analysis is off.
-            analyzer = TaintEngine(
-                "fast" if taint_engine == "legacy" else taint_mode, parallel=parallel, checks=True
-            )
-            v2_findings = analyzer.analyze_files(path_obj, changed_files=changed_files)
-            framework_handler_count = analyzer.framework_handler_count
-
-            for taint_finding in merge_findings(legacy_findings + v2_findings):
-                is_taint = taint_finding["engine"] != "checks"
-                findings.append(
-                    Finding(
-                        rule_id=taint_finding["rule_id"],
-                        path=taint_finding["path"],
-                        line=taint_finding["line"],
-                        col=taint_finding["col"],
-                        severity=taint_finding["severity"],
-                        confidence=taint_finding["confidence"],
-                        category=taint_finding["category"],
-                        message=taint_finding["message"],
-                        snippet=taint_finding["snippet"],
-                        cwe=taint_finding["cwe"],
-                        fix_hint=taint_finding["fix_hint"],
-                        source=taint_finding["source"],
-                        sink=taint_finding["sink"],
-                        trace=taint_finding["trace"],
-                        engine=taint_finding["engine"],
-                        taint_mode=taint_mode if is_taint else None,
-                    )
-                )
-        except (OSError, RuntimeError, ValueError, SyntaxError) as exc:
-            logger.warning("Python taint analysis failed: %s", exc)
-
-    # ── Phase 2: Regex rules ─────────────────────────────────────────────
-    compiled_rules = []
-    for rule in _RULES:
-        try:
-            compiled_rules.append(
-                {
-                    **rule,
-                    "_re": re.compile(rule["pattern"]),
-                }
-            )
-        except re.error:
-            continue  # skip malformed patterns
-
-    for root, dirs, files in os.walk(path_obj):
-        # prune skippable directories in-place
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
-
-        for fname in files:
-            ext = Path(fname).suffix.lower()
-            if ext not in SCANNABLE_EXTENSIONS:
-                continue
-
-            fpath = Path(root) / fname
-            rel_path = str(fpath.relative_to(path_obj))
-
-            # .canopignore check
-            if ignore_patterns and _is_ignored(rel_path, ignore_patterns):
-                files_skipped_ignore += 1
-                continue
-
-            # Git diff filter
-            if changed_files is not None and rel_path not in changed_files:
-                continue
-
-            # skip large files
-            try:
-                if fpath.stat().st_size > MAX_FILE_SIZE:
-                    continue
-            except OSError:
-                continue
-
-            try:
-                raw = fpath.read_text(encoding="utf-8", errors="ignore")
-            except (OSError, UnicodeDecodeError):
-                continue
-
-            file_lines = raw.splitlines()
-            files_scanned += 1
-            lines_scanned += len(file_lines)
-
-            # Progress callback
-            if on_file:
-                on_file(rel_path)
-
-            for rule in compiled_rules:
-                # language filter
-                if rule["langs"] is not None and ext not in rule["langs"]:
-                    continue
-
-                for idx, line in enumerate(file_lines, start=1):
-                    if _is_comment(line, ext) and rule["category"] != "secrets":
-                        continue
-
-                    # Inline canop:ignore support
-                    if _line_has_ignore_marker(line):
-                        continue
-
-                    m = rule["_re"].search(line)
-                    if m:
-                        # Skip false positives: pattern matched inside a
-                        # string literal (e.g. print("eval() is bad"))
-                        if rule.get("skip_in_strings", True) and _match_is_in_string(
-                            line, m.start(), ext
-                        ):
-                            continue
-
-                        findings.append(
-                            Finding(
-                                rule_id=rule["id"],
-                                path=rel_path,
-                                line=idx,
-                                col=m.start() + 1,
-                                severity=rule["severity"],
-                                confidence=rule["confidence"],
-                                category=rule["category"],
-                                message=rule["message"],
-                                snippet=_get_snippet(file_lines, idx - 1),
-                                cwe=rule.get("cwe"),
-                                fix_hint=rule.get("fix"),
-                                prescription=rule.get("prescription"),
-                            )
-                        )
-
-    elapsed_ms = int((time.perf_counter() - t0) * 1000)
-
-    # Deduplicate: same rule + same file + same line
-    seen = set()
-    unique: List[Finding] = []
-    for f in findings:
-        key = (f.rule_id, f.path, f.line)
-        if key not in seen:
-            seen.add(key)
-            unique.append(f)
-    for f in unique:
-        if _is_test_file(f.path):
-            f.confidence = "LOW"
-    threshold = _CONFIDENCE_RANK[min_confidence]
-    findings = [f for f in unique if _CONFIDENCE_RANK.get(f.confidence, 1) >= threshold]
-    hidden_findings = len(unique) - len(findings)
-
-    # Sort by severity weight
-    severity_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
-    findings.sort(key=lambda f: (severity_order.get(f.severity, 5), f.path, f.line))
-
-    # Build severity counts
-    severity_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
-    for f in findings:
-        severity_counts[f.severity] = severity_counts.get(f.severity, 0) + 1
-
-    # Deterministic scan ID
-    scan_id = hashlib.sha256(
-        f"{path_obj}:{datetime.now(timezone.utc).isoformat()}".encode()
-    ).hexdigest()[:12]
-
-    summary = ScanSummary(
-        scan_id=scan_id,
-        scanned_at=datetime.now(timezone.utc).isoformat(),
-        path=str(path_obj),
-        files_scanned=files_scanned,
-        lines_scanned=lines_scanned,
-        duration_ms=elapsed_ms,
-        findings=findings,
-        severity_counts=severity_counts,
+    # The checks run with every engine, and when taint analysis is off.
+    analyzer = TaintEngine(
+        "fast" if taint_engine == "legacy" else taint_mode, parallel=parallel, checks=True
     )
+    found = analyzer.find(files, on_file)
+    if taint_mode != "fast" and taint_engine != "v2":
+        found += PythonTaintAnalyzer().find(files)
+    # Comments are applied last, so that they work for every engine.
+    found = _drop_accepted(merge_findings(found), root)
 
-    # Calculate security score
-    score_info = calculate_security_score(findings, lines_scanned)
+    for finding in found:
+        if is_test_file(finding["path"]):
+            finding["confidence"] = "LOW"
+    lowest = CONFIDENCES.index(min_confidence)
+    findings = [item for item in found if CONFIDENCES.index(item["confidence"]) >= lowest]
+    hidden = [item for item in found if CONFIDENCES.index(item["confidence"]) < lowest]
+    findings.sort(key=lambda f: (SEVERITIES.index(f["severity"]), f["path"], f["line"]))
 
-    # Language breakdown
-    findings_dicts = [asdict(f) for f in findings]
-    language_breakdown = _count_language_breakdown(findings_dicts)
-
-    # Count rules and categories for display
-    rules_loaded = len(compiled_rules)
-    categories = set()
-    for r in compiled_rules:
-        categories.add(r.get("category", "security"))
+    skipped = {**files.skipped, **analyzer.skipped_files}
+    analyzed = [name for name in files.paths if name not in skipped]
+    score = calculate_security_score(findings) if analyzed else {"score": None, "grade": None}
 
     return {
-        "scan_id": summary.scan_id,
-        "scanned_at": summary.scanned_at,
-        "path": summary.path,
-        "files_scanned": summary.files_scanned,
-        "lines_scanned": summary.lines_scanned,
-        "duration_ms": summary.duration_ms,
-        "severity_counts": summary.severity_counts,
-        "findings": findings_dicts,
-        "security_score": score_info["score"],
-        "security_grade": score_info["grade"],
+        "scan_id": uuid.uuid4().hex[:12],
+        "scanned_at": datetime.now(timezone.utc).isoformat(),
+        "path": str(root if file is None else root / file),
+        "files_scanned": len(analyzed),
+        "lines_scanned": sum(len(read_source(root / name).splitlines()) for name in analyzed),
+        "duration_ms": int((perf_counter() - started) * 1000),
+        "severity_counts": _count_severities(findings),
+        "findings": findings,
+        "security_score": score["score"],
+        "security_grade": score["grade"],
         "changed_only": changed_only,
-        "files_skipped_ignore": files_skipped_ignore,
-        "engine": engine_used,
-        "rules_loaded": rules_loaded,
-        "category_count": len(categories),
-        "language_breakdown": language_breakdown,
-        "framework_handler_count": framework_handler_count,
+        "files_skipped_ignore": files.ignored,
+        "files_not_analyzed": [
+            {"path": name, "reason": reason} for name, reason in sorted(skipped.items())
+        ],
+        "engine": "checks" if taint_mode == "fast" else _ENGINE_LABELS[taint_engine],
+        "language_breakdown": {"python": len(findings)} if findings else {},
+        "framework_handler_count": analyzer.framework_handler_count,
         "min_confidence": min_confidence,
-        "hidden_findings": hidden_findings,
+        "hidden_findings": len(hidden),
+        "hidden_severity_counts": _count_severities(hidden),
     }
+
+
+def _sarif_flow(finding: dict) -> dict:
+    """Describe a finding's trace as the steps of a SARIF code flow."""
+    locations = []
+    for step in finding["trace"]:
+        location: dict = {"message": {"text": step["description"]}}
+        if step["line"] > 0:
+            region = {"startLine": step["line"]}
+            if step.get("col", 0) > 0:
+                region["startColumn"] = step["col"]
+            location["physicalLocation"] = {
+                "artifactLocation": {"uri": finding["path"]},
+                "region": region,
+            }
+        locations.append({"location": location})
+    return {"threadFlows": [{"locations": locations}]}
 
 
 def export_sarif(scan_result: dict) -> dict:
     """Convert scan results to SARIF v2.1.0 format for CI/CD integration."""
+    levels = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning"}
     rules = {}
     results = []
 
@@ -682,37 +222,18 @@ def export_sarif(scan_result: dict) -> dict:
                         "kinds": ["superset"],
                     }
                 ]
-            properties = {
-                "severity": f["severity"],
-                "confidence": f.get("confidence"),
-                "engine": f.get("engine", "regex"),
-            }
-            if f.get("source"):
-                properties["source"] = f["source"]
-            if f.get("sink"):
-                properties["sink"] = f["sink"]
-            if f.get("trace"):
-                properties["trace"] = f["trace"]
-
-        level_map = {
-            "CRITICAL": "error",
-            "HIGH": "error",
-            "MEDIUM": "warning",
-            "LOW": "note",
-            "INFO": "note",
-        }
 
         result = {
             "ruleId": rid,
-            "level": level_map.get(f["severity"], "warning"),
+            "level": levels.get(f["severity"], "note"),
             "message": {"text": f["message"]},
             "properties": {
-                "confidence": f.get("confidence"),
-                "engine": f.get("engine", "regex"),
-                "source": f.get("source"),
-                "sink": f.get("sink"),
-                "trace": f.get("trace", []),
-                "taintMode": f.get("taint_mode"),
+                "confidence": f["confidence"],
+                "engine": f["engine"],
+                "source": f["source"],
+                "sink": f["sink"],
+                "trace": f["trace"],
+                "taintMode": f["taint_mode"],
             },
             "locations": [
                 {
@@ -723,20 +244,8 @@ def export_sarif(scan_result: dict) -> dict:
                 }
             ],
         }
-        if f.get("engine") == "taint-v2" and f.get("trace"):
-            thread_locations = []
-            for step in f["trace"]:
-                location = {"message": {"text": step["description"]}}
-                if step["line"] > 0:
-                    region = {"startLine": step["line"]}
-                    if step.get("col", 0) > 0:
-                        region["startColumn"] = step["col"]
-                    location["physicalLocation"] = {
-                        "artifactLocation": {"uri": f["path"]},
-                        "region": region,
-                    }
-                thread_locations.append({"location": location})
-            result["codeFlows"] = [{"threadFlows": [{"locations": thread_locations}]}]
+        if f["trace"]:
+            result["codeFlows"] = [_sarif_flow(f)]
         results.append(result)
 
     return {
@@ -747,7 +256,7 @@ def export_sarif(scan_result: dict) -> dict:
                 "tool": {
                     "driver": {
                         "name": "CanoP",
-                        "version": "0.3.5",
+                        "version": __version__,
                         "informationUri": "https://github.com/openbreach/CanoP",
                         "rules": list(rules.values()),
                     }

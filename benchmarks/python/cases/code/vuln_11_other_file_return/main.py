@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-CODE-INJECTION@4
+# expect: py.eval@4
 # scope: inter-file
 from helper import clean
 eval(clean(input()))

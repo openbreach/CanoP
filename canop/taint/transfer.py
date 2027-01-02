@@ -36,8 +36,16 @@ from .lattice import (
     neutralize,
     without_facts,
 )
-from .python_models import ImportMap, is_clean_context_call, local_imports
-from .specs import SinkSpec, TaintSpecs
+from .python_models import (
+    ImportMap,
+    dotted_name,
+    find_http_clients,
+    http_client_library,
+    is_clean_context_call,
+    is_number_name,
+    local_imports,
+)
+from .specs import SinkSpec, SourceSpec, TaintSpecs
 
 if TYPE_CHECKING:
     from .summaries import FuncSummary
@@ -83,6 +91,11 @@ _LOCAL_URL_NAME = re.compile(
 _CHOSEN_URL_NAME = re.compile(
     r"back|callback|continue|dest|external|next|redirect|refer|return|target", re.IGNORECASE
 )
+# Clients of something other than a web server, as in ``redis_client``.
+_OTHER_CLIENTS = frozenset(
+    {"cache", "database", "db", "django", "flask", "memcache", "redis", "sql", "test", "user"}
+)
+_HTTP_CLIENT_WORDS = frozenset({"client", "http", "session"})
 # Objects with an ``execute`` method that is not about SQL.
 _OTHER_EXECUTORS = frozenset(
     {"client", "command", "executor", "gql", "graphql", "http", "job", "runner", "service", "task"}
@@ -106,9 +119,14 @@ _TEXT_METHODS = frozenset(
 # Returned from a Flask view, these are sent as JSON.
 _JSON_SOURCES = frozenset({"flask.request.json", "flask.request.get_json"})
 # Request attributes set by the server, or limited to the current site.
-_SERVER_ATTRIBUTES = frozenset({"method", "resolver_match", "session", "site", "user"})
+_SERVER_ATTRIBUTES = frozenset(
+    {"app", "method", "resolver_match", "session", "site", "state", "user"}
+)
+# The address of the current page, which is safe to redirect to.
+_OWN_URLS = frozenset({"request.base_url", "request.path", "request.path_info", "request.url"})
 _FIXED_HOST = re.compile(r"https?://[^/?#\\@]+[/?#]", re.IGNORECASE)
 _LOCAL_URL = re.compile(r"/[^/\\]")
+_PATH_START = re.compile(r"(?<![:/])/(?!/)")  # Not the slashes in ``://``.
 
 
 class AppliedCall(Protocol):
@@ -165,6 +183,8 @@ class TransferContext:
     scope: Optional[ast.AST] = None
     # Names bound once at module level to text known before the scan.
     module_strings: Dict[str, str] = field(default_factory=dict)
+    # Names that hold an HTTP client, and the library it comes from.
+    http_clients: Dict[str, str] = field(default_factory=dict)
     # The return value is sent to the browser as HTML.
     html_view: bool = False
 
@@ -225,6 +245,19 @@ class TransferContext:
             specs = base_context.specs
         elif specs is None:
             specs = TaintSpecs.load(Path(__file__).parents[1] / "rules")
+        clients = (
+            find_http_clients(module, import_map)
+            if base_context is None
+            else dict(base_context.http_clients)
+        )
+        if params or local_assigned_names:
+            # Local names hide the clients of other functions.
+            own = find_http_clients(scope, import_map) if scope is not None else {}
+            clients = {
+                name: library
+                for name, library in clients.items()
+                if name not in params | local_assigned_names
+            } | own
         return cls(
             specs if base_context is None else base_context.specs,
             set(import_map.imports),
@@ -239,6 +272,7 @@ class TransferContext:
             module_strings=(
                 _module_strings(module) if base_context is None else base_context.module_strings
             ),
+            http_clients=clients,
         )
 
     def resolve(self, dotted: str) -> str:
@@ -261,17 +295,8 @@ class RawFinding:
     trace_sink_name: Optional[str] = None
 
 
-def _dotted_name(node: ast.AST) -> Optional[str]:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        base = _dotted_name(node.value)
-        return None if base is None else f"{base}.{node.attr}"
-    return None
-
-
 def _node_name(node: ast.AST) -> str:
-    name = _dotted_name(node)
+    name = dotted_name(node)
     if name:
         return name
     if isinstance(node, ast.Subscript):
@@ -490,6 +515,8 @@ def _build_text(parts: Sequence[ast.AST], env: Env, ctx: TransferContext, node: 
         if taint and (fixed or seen):
             prefix, _ = _leading_text(parts[:index], strings)
             taint = neutralize(taint, _facts_after(prefix, seen))
+            if fixed and not prefix and _PATH_START.search(seen):
+                taint = neutralize(taint, "ssrf")  # As in ``f"{base_url}/{name}"``.
         if taint and _is_sql_value(before, _leading_text(parts[index + 1 :], strings)[0]):
             taint = neutralize(taint, SQL_VALUE)
         result = join(result, taint)
@@ -775,14 +802,16 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
         if dotted:
             if _is_session(dotted, ctx):
                 return CLEAN
-            if "request" in ctx.params and dotted not in env:
+            if "request" in ctx.params:
                 root, _, attribute = dotted.partition(".")
                 if root == "request" and attribute.partition(".")[0] in _SERVER_ATTRIBUTES:
-                    return CLEAN
-                if dotted == "request.path":
+                    return _read_path(dotted, env) if dotted in env else CLEAN
+                if dotted in _OWN_URLS:
                     return neutralize(_read_path("request", env), "redirect")
             source = ctx.specs.match_source(dotted, "attr", ctx)
             if source is not None:
+                if isinstance(expr, ast.Subscript) and _names_a_number(source, expr.slice):
+                    return CLEAN
                 taint = _source_taint(source, expr)
                 if isinstance(expr, ast.Attribute) and source.name in _JSON_SOURCES:
                     return neutralize(taint, NOT_TEXT)
@@ -822,6 +851,11 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             if source is not None:
                 taint = _source_taint(source, expr)
                 return neutralize(taint, NOT_TEXT) if source.name in _JSON_SOURCES else taint
+            owner, _, member = dotted.rpartition(".")
+            if member == "get" and expr.args:
+                source = ctx.specs.match_source(owner, "attr", ctx)
+                if source is not None and _names_a_number(source, expr.args[0]):
+                    return CLEAN
 
             sanitizer = _match_sanitizer(dotted, ctx)
             if sanitizer is not None:
@@ -867,6 +901,8 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             result = eval_expr(expr.func.value, env, ctx)
         arguments = _argument_taint(expr, env, ctx)
         method = expr.func.attr if isinstance(expr.func, ast.Attribute) else None
+        if method is not None and ctx.specs.is_clean_call("", method):
+            return CLEAN
         if method == "format" and isinstance(expr.func, ast.Attribute):
             arguments = _format_text(expr.func.value, arguments, "{", ctx)
         result = _call_facts(join(result, arguments), "", method)
@@ -935,7 +971,8 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             expressions.append(expr.format_spec)
         return _join_expressions(expressions, env, ctx, expr)
     if isinstance(expr, ast.IfExp):
-        return _join_expressions((expr.test, expr.body, expr.orelse), env, ctx, expr)
+        eval_expr(expr.test, env, ctx)  # Decides which value is used, but is not part of it.
+        return _join_expressions((expr.body, expr.orelse), env, ctx, expr)
     if isinstance(expr, ast.BoolOp):
         return _join_expressions(expr.values, env, ctx, expr)
     if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
@@ -970,6 +1007,15 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
     return CLEAN
 
 
+def _names_a_number(source: SourceSpec, key: ast.AST) -> bool:
+    """Match ``self.kwargs["pk"]``, which Django normally converts to a number."""
+    return (
+        source.label == "URL_PARAMETER"
+        and isinstance(key, ast.Constant)
+        and is_number_name(str(key.value))
+    )
+
+
 def _removes_quotes(call: ast.Call) -> bool:
     return bool(call.args) and isinstance(call.args[0], ast.Constant) and call.args[0].value == "'"
 
@@ -985,7 +1031,7 @@ def _call_facts(result: Taint, canonical: str, method: Optional[str]) -> Taint:
         result = neutralize(result, "xss")  # Templates escape the values they insert.
     if canonical in _PATH_CONSTRUCTORS:
         return neutralize(result, {PATH_OBJECT, OPAQUE})
-    if canonical in _PATH_RESOLVERS or (method == "resolve" and _has_fact(result, PATH_OBJECT)):
+    if canonical in _PATH_RESOLVERS or method == "resolve":
         return neutralize(result, {RESOLVED, OPAQUE})
     if canonical == "str" or method in {"join", "format"}:
         return without_facts(result, {NOT_TEXT, PATH_OBJECT})
@@ -999,10 +1045,6 @@ def _file_name(taint: Taint) -> Taint:
     paths = frozenset(item for item in taint if PATH_OBJECT in item.neutralized)
     names = without_facts(neutralize(paths, "path"), {PATH_OBJECT, RESOLVED})
     return (taint - paths) | names
-
-
-def _has_fact(taint: Taint, fact: str) -> bool:
-    return any(fact in item.neutralized for item in taint)
 
 
 def _is_module(canonical: str) -> bool:
@@ -1388,18 +1430,45 @@ def match_call_sink(call: ast.Call, ctx: TransferContext) -> Optional[Tuple[Sink
         name = f"().{call.func.attr}"
     if not name:
         return None
-    spec = ctx.specs.match_sink(name, ctx)
-    if spec is None or (chained and spec.kind != "sql" and spec.arg != "receiver"):
-        return None
-    if name.startswith("().") and spec.arg != "receiver":
-        return None
-    if spec.kind == "ssrf" and name.startswith("self.") and name.count(".") == 1:
-        return None  # A view's own ``self.get(request)`` sends nothing.
-    if spec.kind == "sql" and not _has_sql_evidence(spec, call):
-        receiver = _NAME_WORD.findall(name.rpartition(".")[0].rpartition(".")[2])
-        if receiver and receiver[-1].lower() in _OTHER_EXECUTORS:
-            return None
-    return (spec, name) if _condition_matches(spec, call, ctx) else None
+    for spec in ctx.specs.match_sinks(name, ctx):
+        if chained and spec.kind not in {"sql", "ssrf"} and spec.arg != "receiver":
+            continue
+        if name.startswith("().") and spec.arg != "receiver":
+            continue
+        if spec.kind == "sql" and not _has_sql_evidence(spec, call):
+            receiver = _NAME_WORD.findall(name.rpartition(".")[0].rpartition(".")[2])
+            if receiver and receiver[-1].lower() in _OTHER_EXECUTORS:
+                continue
+        if _condition_matches(spec, call, ctx):
+            return spec, name
+    return None
+
+
+def _http_library(call: ast.Call, ctx: TransferContext) -> str:
+    """Return the HTTP library whose function or client a call uses, if it is known."""
+    module = ctx.resolve(_node_name(call.func) or "?").rpartition(".")[0]
+    if module in {"aiohttp", "httpx", "requests"}:
+        return module
+    if not isinstance(call.func, ast.Attribute):
+        return ""
+    client = call.func.value
+    if isinstance(client, ast.Call):
+        return http_client_library(client.func, ctx.resolve)
+    return ctx.http_clients.get(dotted_name(client) or "", "")
+
+
+def _is_client_name(call: ast.Call, ctx: TransferContext) -> bool:
+    """Match ``session.get`` and ``self.client.get``, if nothing else is known about them."""
+    if not isinstance(call.func, ast.Attribute):
+        return False
+    name = dotted_name(call.func.value) or ""
+    root, _, attribute = name.partition(".")
+    if root not in ctx.params or "." in attribute or (attribute and root not in {"cls", "self"}):
+        return False
+    words = [word.lower() for word in _NAME_WORD.findall(attribute or root)]
+    return (
+        bool(words) and words[-1] in _HTTP_CLIENT_WORDS and not _OTHER_CLIENTS & set(words)
+    ) and name not in ctx.http_clients
 
 
 def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> bool:
@@ -1408,6 +1477,10 @@ def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> 
     if spec.condition == "object_method":
         # ``re.search`` is a module function, unlike ``connection.search``.
         return _node_name(call.func).partition(".")[0] not in ctx.aliases
+    if spec.condition == "http_client":
+        return _http_library(call, ctx) in spec.requires_import
+    if spec.condition == "http_client_name":
+        return _is_client_name(call, ctx)
     if spec.condition == "html_response":
         return all(
             not isinstance(keyword.value, ast.Constant) or "html" in str(keyword.value.value)
@@ -1421,7 +1494,10 @@ def _condition_matches(spec: SinkSpec, call: ast.Call, ctx: TransferContext) -> 
             and keyword.value.value is True
             for keyword in call.keywords
         )
-        return shell or not call.args or not isinstance(call.args[0], (ast.List, ast.Tuple))
+        return shell or not any(
+            isinstance(argument, (ast.List, ast.Tuple))
+            for argument in _selected_arguments(spec, call)
+        )
     if spec.condition == "unsafe_loader":
         loaders = [keyword.value for keyword in call.keywords if keyword.arg == "Loader"]
         return not any(
@@ -1449,7 +1525,7 @@ def _selected_arguments(spec: SinkSpec, call: ast.Call) -> Sequence[ast.expr]:
         return (call.func.value,) if isinstance(call.func, ast.Attribute) else ()
     if isinstance(spec.arg, int) and spec.arg < len(call.args):
         return (call.args[spec.arg],)
-    return tuple(item.value for item in call.keywords if item.arg and item.arg == spec.keyword)
+    return tuple(item.value for item in call.keywords if item.arg in spec.keywords)
 
 
 def sink_items(spec: SinkSpec, call: ast.Call, env: Env, ctx: TransferContext) -> List[Item]:

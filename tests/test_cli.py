@@ -9,6 +9,7 @@ from unittest.mock import patch
 from click import unstyle
 from click.testing import CliRunner
 
+from canop import __version__
 from canop.cli import cli
 
 
@@ -36,7 +37,7 @@ class CliTests(unittest.TestCase):
         result = CliRunner().invoke(cli, ["--version"])
 
         self.assertEqual(result.exit_code, 0)
-        self.assertIn("0.3.5", result.output)
+        self.assertIn(__version__, result.output)
 
     def test_scan_help_lists_taint_modes(self):
         result = CliRunner().invoke(cli, ["scan", "--help"])
@@ -117,7 +118,7 @@ class CliTests(unittest.TestCase):
             [
                 finding["engine"]
                 for finding in report["findings"]
-                if finding["rule_id"] == "CANOP-TAINT-CODE-INJECTION"
+                if finding["rule_id"] == "py.eval"
             ],
             ["taint"],
         )
@@ -169,11 +170,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.exit_code, 0, result.output)
             report = json.loads(output.read_text(encoding="utf-8"))
 
-        matching = [
-            finding
-            for finding in report["findings"]
-            if finding["rule_id"] == "CANOP-TAINT-COMMAND-INJECTION"
-        ]
+        matching = [finding for finding in report["findings"] if finding["rule_id"] == "py.system"]
         self.assertEqual(len(matching), 1)
         self.assertEqual(matching[0]["engine"], "taint-v2")
         self.assertEqual(matching[0]["trace"][-1]["kind"], "sink")
@@ -234,6 +231,106 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("Engine", unstyle(result.output))
         self.assertNotIn("Python taint", unstyle(result.output))
         self.assertFalse(any(finding["engine"] == "taint-v2" for finding in report["findings"]))
+
+    def scan(self, files, *options):
+        """Scan files and return the exit code, the plain output, and the JSON report."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory, "project")
+            root.mkdir()
+            for name, content in files.items():
+                (root / name).write_text(content, encoding="utf-8")
+            report = Path(directory, "report.json")
+            arguments = ["scan", str(root), "--json-out", str(report), *options]
+            result = CliRunner().invoke(cli, arguments)
+            data = json.loads(report.read_text(encoding="utf-8")) if report.exists() else None
+        return result.exit_code, unstyle(result.output), data
+
+    def test_scan_that_cannot_run_fails(self):
+        # "--changed" needs a Git repository.
+        code, output, report = self.scan({"app.py": "x = 1\n"}, "--changed", "--fail-on", "HIGH")
+
+        self.assertEqual(code, 2, output)
+        self.assertIn("Scan failed: --changed only works in a Git repository", output)
+        self.assertIsNone(report)
+
+    def test_report_that_cannot_be_written_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = CliRunner().invoke(cli, ["scan", directory, "--sarif", directory])
+        self.assertEqual(result.exit_code, 2, result.output)
+
+    def test_engine_errors_are_not_reported_as_a_clean_scan(self):
+        with patch("canop.scanner.TaintEngine.find", side_effect=RuntimeError("broken")):
+            code, output, _ = self.scan({"app.py": "x = 1\n"})
+
+        self.assertEqual(code, 2, output)
+        self.assertIn("Scan failed: broken", output)
+
+    def test_limits_need_something_to_scan(self):
+        for files in ({"app.js": "eval(x)\n"}, {"bad.py": "def broken(:\n"}):
+            for options, expected in (
+                ((), 0),
+                (("--fail-on", "LOW"), 2),
+                (("--min-score", "0"), 2),
+            ):
+                with self.subTest(files=files, options=options):
+                    code, output, report = self.scan(files, *options)
+                    self.assertEqual(code, expected, output)
+                    self.assertIsNone(report["security_score"])
+                    self.assertNotIn("100/100", output)
+
+    def test_changed_scan_without_changes_passes(self):
+        with patch("canop.scanner._get_changed_files", return_value=set()):
+            code, output, _ = self.scan(
+                {"app.py": "eval(input())\n"}, "--changed", "--fail-on", "LOW"
+            )
+
+        self.assertEqual(code, 0, output)
+        self.assertIn("No changed Python files were scanned", output)
+
+    def test_limit_applies_to_everything_shown(self):
+        files = {"app.py": "eval(input())\n" * 2 + "open(input())\n"}
+
+        _, output, report = self.scan(files, "--limit", "2")
+        self.assertEqual(output.count("source -> sink"), 2)
+        self.assertIn("and 1 more finding (--all)", output)
+        self.assertNotIn("py.open", output)
+        self.assertEqual(len(report["findings"]), 3)
+
+        _, output, _ = self.scan(files, "--limit", "2", "--all")
+        self.assertEqual(output.count("source -> sink"), 3)
+        self.assertIn("py.open", output)
+
+        code, output, _ = self.scan(files, "--limit", "0")
+        self.assertEqual(code, 2)
+        self.assertIn("Invalid value for '--limit'", output)
+
+    def test_verbose_describes_every_engine(self):
+        files = {"app.py": "x = 1\n", "bad.py": "def broken(:\n", ".canop.yml": "max_findings: 1\n"}
+        for engine, label in (("legacy", "taint"), ("v2", "taint-v2"), ("both", "taint+taint-v2")):
+            with self.subTest(engine=engine):
+                _, output, _ = self.scan(files, "--verbose", "--taint-engine", engine)
+                self.assertIn(f"Engine        : {label}, balanced mode", output)
+                self.assertIn("Settings      : from .canop.yml", output)
+                self.assertIn("Not analyzed: bad.py (could not be parsed", output)
+        _, output, _ = self.scan(files)
+        self.assertIn("Not analyzed  : 1 file (--verbose lists them)", output)
+        self.assertNotIn("Engine", output)
+
+    def test_prescriptions_group_findings_by_rule(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixes = Path(directory, "fixes.json")
+            self.scan(
+                {"app.py": "eval(input())\n" * 2 + "open(input())\n"}, "--prescriptions", str(fixes)
+            )
+            data = json.loads(fixes.read_text(encoding="utf-8"))
+
+        self.assertEqual(data["canop_version"], __version__)
+        self.assertEqual(data["total_prescriptions"], 2)
+        first = data["prescriptions"][0]
+        self.assertEqual(first["rule_id"], "py.eval")
+        self.assertEqual([place["line"] for place in first["locations"]], [1, 2])
+        self.assertIn("app.py:2", first["prompt"])
+        self.assertIn("Recommended fix: Avoid dynamic code execution", first["prompt"])
 
 
 if __name__ == "__main__":

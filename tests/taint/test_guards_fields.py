@@ -21,12 +21,7 @@ def analyze(source, mode="balanced"):
 
 
 def rule_ids(source):
-    legacy_ids = {
-        "CANOP-TAINT-CODE-INJECTION": "py.eval",
-        "CANOP-TAINT-COMMAND-INJECTION": "py.system",
-        "CANOP-TAINT-SQL-INJECTION": "py.sql.execute",
-    }
-    return [legacy_ids.get(finding["rule_id"], finding["rule_id"]) for finding in analyze(source)]
+    return [finding["rule_id"] for finding in analyze(source)]
 
 
 class GuardTests(unittest.TestCase):

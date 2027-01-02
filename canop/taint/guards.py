@@ -22,6 +22,11 @@ _URL_PARSERS = frozenset({"urllib.parse.urlparse", "urllib.parse.urlsplit"})
 _URL_CHECKS = frozenset(
     {"django.utils.http.url_has_allowed_host_and_scheme", "django.utils.http.is_safe_url"}
 )
+# Imported checks that say a URL may be redirected to, such as ``is_safe_redirect``.
+_REDIRECT_CHECK_NAME = re.compile(
+    r"(?:allowed|safe|trusted).*(?:host|redirect|url)|(?:host|redirect|url).*(?:allowed|safe|trusted)",
+    re.IGNORECASE,
+)
 _VALIDATED_KINDS = frozenset({"sql", "cmd", "path", "xss"})
 
 
@@ -278,7 +283,11 @@ def _check_any(node: ast.Call, holds: bool, env: Env, ctx: TransferContext) -> O
 def _check_call(node: ast.Call, holds: bool, env: Env, ctx: TransferContext) -> Optional[bool]:
     """Apply path and URL checks, or return None for other calls."""
     name = _resolved_name(node.func, ctx)
-    if name in _URL_CHECKS and node.args:
+    imported = (_call_name(node.func) or "").partition(".")[0] in ctx.aliases
+    if node.args and (
+        name in _URL_CHECKS
+        or (imported and _REDIRECT_CHECK_NAME.search(name.rpartition(".")[2]) is not None)
+    ):
         return _add_facts(node.args[0], {"redirect"}, env) if holds else True
     if name == "os.path.isabs" and node.args:
         return True if holds else _add_facts(node.args[0], {RELATIVE}, env)

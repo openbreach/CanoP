@@ -20,7 +20,7 @@ A clear and concise description of what you expected to happen.
 
 **Environment:**
  - OS: [e.g. macOS, Windows, Linux]
- - CanoP version: [e.g. 1.0.0]
+ - CanoP version: [output of `canop --version`]
 
 **Additional context**
 Add any other context about the problem here.

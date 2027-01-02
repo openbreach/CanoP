@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from canop import __version__
 from canop.scanner import export_sarif, run_scan
 
 
@@ -55,7 +56,7 @@ class ScannerTests(unittest.TestCase):
         sarif = export_sarif(result)
         driver = sarif["runs"][0]["tool"]["driver"]
 
-        self.assertEqual(driver["version"], "0.3.5")
+        self.assertEqual(driver["version"], __version__)
         self.assertEqual(driver["informationUri"], "https://github.com/openbreach/CanoP")
         self.assertEqual(len(sarif["runs"][0]["results"]), 1)
         json.dumps(sarif)
@@ -68,7 +69,7 @@ class ScannerTests(unittest.TestCase):
 
         taint = [f for f in result["findings"] if f["engine"] == "taint"]
         self.assertEqual(len(taint), 1)
-        self.assertEqual(taint[0]["rule_id"], "CANOP-TAINT-COMMAND-INJECTION")
+        self.assertEqual(taint[0]["rule_id"], "py.system")
         self.assertEqual(taint[0]["source"]["kind"], "python.stdin")
         self.assertEqual(taint[0]["sink"]["kind"], "os.system")
 
@@ -161,6 +162,52 @@ class ScannerTests(unittest.TestCase):
 
         taint = [f for f in result["findings"] if f["engine"] == "taint-v2"]
         self.assertEqual(taint, [])
+
+    def test_unknown_options_are_rejected(self):
+        for options in ({"taint_mode": "typo"}, {"taint_engine": "v3"}, {"min_confidence": "low"}):
+            with self.subTest(**options), self.assertRaises(ValueError):
+                self.scan_files({"app.py": "eval(input())\n"}, **options)
+
+    def test_engines_agree_on_rule_and_category(self):
+        cases = {
+            "eval(input())\n": ("py.eval", "code-injection"),
+            "import os\nos.system(input())\n": ("py.system", "command-injection"),
+            "import sqlite3\ncursor.execute(input())\n": ("py.sql.execute", "sql-injection"),
+            # The rule does not depend on the variable name, or on the imports.
+            "import sqlite3\ncur.execute(input())\n": ("py.sql.execute", "sql-injection"),
+            "cur.execute(input())\n": ("py.sql.execute", "sql-injection"),
+        }
+        for source, expected in cases.items():
+            for engine in ("legacy", "v2", "both"):
+                with self.subTest(source=source, engine=engine):
+                    findings = self.scan_files({"app.py": source}, taint_engine=engine)["findings"]
+                    self.assertEqual(
+                        [(item["rule_id"], item["category"]) for item in findings], [expected]
+                    )
+
+    def test_ignore_comments_work_for_every_engine(self):
+        for comment in ("canop: ignore", "canop: ignore[py.eval] trusted", "canop:ignore"):
+            for engine in ("legacy", "v2", "both"):
+                with self.subTest(comment=comment, engine=engine):
+                    source = (
+                        f"eval(input())  # {comment}\nexec(input())  # canop: ignore[py.eval]\n"
+                    )
+                    findings = self.scan_files({"app.py": source}, taint_engine=engine)["findings"]
+                    self.assertEqual([item["rule_id"] for item in findings], ["py.exec"])
+
+    def test_every_engine_exports_the_steps_of_a_flow(self):
+        source = "import os\ncommand = input()\n\nos.system(command)\n"
+        for engine in ("legacy", "v2"):
+            with self.subTest(engine=engine):
+                result = self.scan_files({"app.py": source}, taint_engine=engine)
+                finding = result["findings"][0]
+                self.assertEqual((finding["source"]["line"], finding["sink"]["line"]), (2, 4))
+                flow = export_sarif(result)["runs"][0]["results"][0]["codeFlows"][0]
+                lines = [
+                    step["location"]["physicalLocation"]["region"]["startLine"]
+                    for step in flow["threadFlows"][0]["locations"]
+                ]
+                self.assertEqual((lines[0], lines[-1]), (2, 4))
 
 
 if __name__ == "__main__":

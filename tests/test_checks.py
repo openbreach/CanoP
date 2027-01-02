@@ -254,7 +254,7 @@ class ScanTests(unittest.TestCase):
             {
                 "app.py": """
                     eval(input())  # canop: ignore
-                    eval(input())  # canop: ignore[CANOP-TAINT-CODE-INJECTION] trusted operator
+                    eval(input())  # canop: ignore[py.eval] trusted operator
                     eval(input())  # canop: ignore[other-rule]
                     password = "Winter2024!"  # canop: ignore[secrets.hardcoded-password]
                 """
@@ -269,7 +269,7 @@ class ScanTests(unittest.TestCase):
         }
         self.assertEqual(len(self.scan(files)["findings"]), 3)
         result = self.scan(files, min_confidence="MEDIUM")
-        self.assertEqual(self.rules(result), ["CANOP-TAINT-CODE-INJECTION"])
+        self.assertEqual(self.rules(result), ["py.eval"])
         self.assertEqual(result["hidden_findings"], 2)
 
     def test_injection_into_queries_and_templates(self):

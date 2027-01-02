@@ -104,7 +104,7 @@ class _Runner:
         self.source = source
         self.tree = tree
         self.path = path
-        self.lines = source.splitlines()
+        self.lines = source.split("\n")
         self.rules = load_checks()
         self.findings: Dict[Tuple[str, int], dict] = {}
         self.secrets: Set[str] = set()
@@ -171,6 +171,7 @@ class _Runner:
             "sink": None,
             "trace": [],
             "engine": "checks",
+            "taint_mode": None,
         }
 
     def _report(

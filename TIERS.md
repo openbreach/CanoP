@@ -7,6 +7,7 @@ The short version: **analysis within one file is free, analysis across a whole p
 | Area | Free | Pro (planned) |
 | --- | --- | --- |
 | Taint analysis | Within a file, including calls between its functions and classes | Across files |
+| Secrets, weak cryptography, and insecure settings | Yes | Yes |
 | Languages | Every supported language | Same languages |
 | Sources, sinks, and sanitizers | All of them | Same set |
 | Command line and CI gates | Yes | Yes |
@@ -16,7 +17,7 @@ The short version: **analysis within one file is free, analysis across a whole p
 
 ## What you can rely on
 
-- Free features stay free. Nothing released in the free version will move to Pro.
+- Free features stay free. Nothing released in the free version will move to Pro. Features can still be replaced or removed for everyone; the [changelog](CHANGELOG.md) lists when that happens.
 - Languages and detection rules are never paid.
 - The free version works on its own and does not need Pro or an account.
 

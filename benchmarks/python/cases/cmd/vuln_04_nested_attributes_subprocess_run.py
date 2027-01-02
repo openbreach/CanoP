@@ -1,4 +1,4 @@
-# expect: CANOP-TAINT-COMMAND-INJECTION@12
+# expect: py.subprocess.run@12
 # scope: inter-function
 import subprocess as process
 class Payload:
