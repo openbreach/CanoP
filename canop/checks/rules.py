@@ -6,19 +6,22 @@ from pathlib import Path
 from typing import Dict, Tuple
 
 CHECKS_FILE = Path(__file__).parents[1] / "rules" / "checks.yml"
-_FIELDS = ("id", "engine", "category", "severity", "confidence", "cwe", "message", "fix")
+_TEXTS = ("title", "message", "impact", "fix")
+_FIELDS = ("id", "engine", "category", "severity", "confidence", "cwe", *_TEXTS)
 _OPTIONAL = ("calls", "references")
 
 
 @dataclass(frozen=True)
 class CheckRule:
     id: str
+    title: str
     engine: str
     category: str
     severity: str
     confidence: str
     cwe: str
-    message: str
+    message: str  # What was found, which can include a detail.
+    impact: str  # What can happen because of it.
     fix: str
     calls: Tuple[str, ...] = ()
     references: Tuple[str, ...] = ()

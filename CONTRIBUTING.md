@@ -23,7 +23,7 @@ For example, a sink looks like this:
 - `engine` is always `taint` here. Problems that depend on where data comes from belong in these files, never in `checks.yml`, which would report them even when the data is safe.
 - `id` is the rule name that users see in reports and write in `# canop: ignore[...]` comments.
 - `arg` is the position of the dangerous argument, `any`, or `receiver` for methods of a path object such as `Path(x).read_text()`. Add `keyword` if the argument can also be passed by name; it can be a list if libraries use different names.
-- `kind` is one of `code`, `cmd`, `sql`, `path`, `ssrf`, `xss`, `deser`, `redirect`, `ldap`, `template`, or `xpath`.
+- `kind` is one of `code`, `cmd`, `sql`, `path`, `ssrf`, `xss`, `deser`, `redirect`, `ldap`, `template`, or `xpath`. What users read about each kind is in `canop/taint/wording.py`.
 - `requires_import` lists modules, one of which the file must import. Names that start with `*.` match a method of any object, so they need this or a `condition`.
 - `condition` is an optional extra check, implemented in `_condition_matches` in `canop/taint/transfer.py`. For example, `shell_or_string` ignores commands passed as a list.
 - `confidence` is `HIGH` unless set to `MEDIUM` or `LOW`, for calls that are often harmless.
@@ -35,6 +35,8 @@ Write entries from the library's own documentation. Do not copy or adapt rules f
 ## Adding Another Check
 
 Secrets, cryptography, and settings checks are described in `canop/rules/checks.yml`, with `engine: pattern`. To report a function or constant wherever it is used, add its full name under `calls` or `references`. Checks that need more context are written in `canop/checks/runner.py`.
+
+`title` names the problem in a few words, `message` says what was found, `impact` says what an attacker could do, and `fix` says what to change. Write them for someone who has never heard of the problem. Findings are grouped by `title`, so it must be unique.
 
 Every check needs a vulnerable example and a safe look-alike in `tests/test_checks.py`.
 

@@ -5,6 +5,7 @@ import logging
 import os
 import time
 import tokenize
+import warnings
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
@@ -20,9 +21,10 @@ from .lattice import SQL_VALUE, Item, Origin
 from .python_models import ImportMap, detect_framework_handler, is_flask_view
 from .solver import AnalysisBudgetExceeded, Solver
 from .specs import TaintSpecs
-from .summaries import Scope, SummaryIndex, build_function_summaries
-from .trace import TraceStep, build_trace
+from .summaries import Scope, Skipped, SummaryIndex, build_function_summaries, skipped_code
+from .trace import TaintTrace, build_trace
 from .transfer import RawFinding, TransferContext, _chained_name, collect_findings, transfer_node
+from .wording import PROBLEMS, describe_finding, describe_sink, describe_source, describe_step
 
 logger = logging.getLogger("canop.taint.engine")
 _MAX_ANALYSIS_SECONDS = 2.0
@@ -53,32 +55,6 @@ _PATH_PROBES = {
     "py.pathlib.exists",
     "py.pathlib.is_file",
     "py.pathlib.is_dir",
-}
-CATEGORY_BY_KIND = {
-    "code": "code-injection",
-    "cmd": "command-injection",
-    "sql": "sql-injection",
-    "path": "path-traversal",
-    "ssrf": "ssrf",
-    "xss": "xss",
-    "deser": "deserialization",
-    "redirect": "open-redirect",
-    "ldap": "ldap-injection",
-    "template": "template-injection",
-    "xpath": "xpath-injection",
-}
-FIX_HINT_BY_KIND = {
-    "code": "Avoid dynamic code execution; use structured parsing or dispatch.",
-    "cmd": "Pass command arguments as a list and keep shell=False.",
-    "sql": "Use parameter placeholders and pass values separately.",
-    "path": "Validate paths against an expected base directory.",
-    "ssrf": "Allowlist destinations and reject unsafe URL schemes or hosts.",
-    "xss": "Use context-aware output encoding or safe template APIs.",
-    "deser": "Use a safe serialization format for untrusted data.",
-    "redirect": "Allowlist redirect destinations.",
-    "ldap": "Escape values with escape_filter_chars before building the filter.",
-    "template": "Keep templates fixed and pass values as template variables.",
-    "xpath": "Pass values as XPath variables instead of building the query.",
 }
 
 
@@ -125,6 +101,13 @@ def read_source(path: Path) -> str:
         return file.read()
 
 
+def parse_source(source: str, filename: str) -> ast.Module:
+    """Parse Python code without printing warnings about its style, such as ``"\\d"``."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        return ast.parse(source, filename=filename)
+
+
 class _MessageCollector(logging.Handler):
     """Keep a worker's warnings so the main process can log them."""
 
@@ -151,16 +134,20 @@ def _start_worker(
     package.propagate = False
 
 
-def _run_worker(task: Tuple[Path, str]) -> Tuple[List[dict], int, Dict[str, str], List[str]]:
+def _run_worker(
+    task: Tuple[Path, str],
+) -> Tuple[List[dict], int, Dict[str, str], Dict[Tuple[str, int], Skipped], List[str]]:
     assert _worker is not None
     _worker.framework_handler_count = 0
     _worker.skipped_files = {}
+    _worker.skipped_code = {}
     _worker_messages.messages = []
     findings = _worker._analyze_file(*task)
     return (
         findings,
         _worker.framework_handler_count,
         _worker.skipped_files,
+        _worker.skipped_code,
         _worker_messages.messages,
     )
 
@@ -190,6 +177,7 @@ class TaintEngine:
         self._modules: Optional[ProjectModules] = None
         self.framework_handler_count = 0
         self.skipped_files: Dict[str, str] = {}  # Reasons by path.
+        self.skipped_code: Dict[Tuple[str, int], Skipped] = {}  # By path and line.
         self.specs = (
             None
             if taint_mode == "fast"
@@ -207,6 +195,7 @@ class TaintEngine:
         """Analyze the listed files. Ignore comments are left to the caller."""
         self.framework_handler_count = 0
         self.skipped_files = {}
+        self.skipped_code = {}
         if self.taint_mode == "fast" and not self.checks:
             return []
         self._modules = ProjectModules(files.root)
@@ -249,11 +238,13 @@ class TaintEngine:
             initargs=(self.taint_mode, self.checks, self.provider, self._modules),
         ) as pool:
             results = pool.map(_run_worker, tasks)
-            for (_, rel_path), (found, handlers, skipped, messages) in zip(tasks, results):
+            for (_, rel_path), result in zip(tasks, results):
+                found, handlers, skipped_files, skipped_code, messages = result
                 on_file(rel_path)
                 findings.extend(found)
                 self.framework_handler_count += handlers
-                self.skipped_files.update(skipped)
+                self.skipped_files.update(skipped_files)
+                self.skipped_code.update(skipped_code)
                 for message in messages:
                     logger.warning("%s", message)
         return findings
@@ -261,11 +252,12 @@ class TaintEngine:
     def _analyze_file(self, path: Path, rel_path: str) -> List[dict]:
         try:
             source = read_source(path)
-            tree = ast.parse(source, filename=str(path))
+            tree = parse_source(source, str(path))
         except Exception as exc:
             line = getattr(exc, "lineno", None)
             suffix = f":{line}" if line else ""
-            self.skipped_files[rel_path] = f"could not be parsed: {exc}"
+            reason = f"{exc.msg}, line {line}" if isinstance(exc, SyntaxError) else str(exc)
+            self.skipped_files[rel_path] = f"could not be parsed: {reason}"
             logger.warning("analysis_skipped %s%s: %s", rel_path, suffix, exc)
             return []
 
@@ -284,6 +276,8 @@ class TaintEngine:
             taint_mode=self.taint_mode,
             project=ProjectFile(rel_path, self._modules, self.provider),
         )
+        for line, skipped in summaries.skipped.items():
+            self.skipped_code[rel_path, line] = skipped
         findings = [
             finding
             for scope in summaries.scopes()
@@ -345,7 +339,7 @@ class TaintEngine:
                     else:
                         finding["confidence"] = "LOW"
                         finding["message"] = (
-                            f"Parameter '{parameter}' reaches a dangerous {hit.kind} sink."
+                            f"Parameter '{parameter}' is {PROBLEMS[hit.kind].use} by {hit.name}()."
                         )
                     findings.setdefault((hit.rule_id, hit.line, hit.col), finding)
         return list(findings.values())
@@ -396,6 +390,7 @@ class TaintEngine:
                 scope.line,
                 exc,
             )
+            self.skipped_code[rel_path, scope.line] = skipped_code(scope.name, exc)
             return []
 
     def _finding(
@@ -455,17 +450,8 @@ class TaintEngine:
             },
             lines,
         )
-        serialized_trace = [self._trace_step(step, lines) for step in trace.steps]
-        label_count = len({hit.label for hit in finding.hits})
-        message = f"Attacker-controlled data reaches a dangerous {finding.spec.kind} sink."
-        if len(finding.hits) > 1:
-            label_word = "label" if label_count == 1 else "labels"
-            message += f" ({label_count} taint {label_word}.)"
-        if trace.neutralized_but_insufficient:
-            message += (
-                f" Escaped for {', '.join(trace.neutralized_but_insufficient)}"
-                f" but not for {finding.spec.kind}."
-            )
+        problem = PROBLEMS[finding.spec.kind]
+        other_labels = sorted({hit.label for hit in finding.hits} - {item.label})
         snippet = "\n".join(lines[max(0, line - 2) : min(len(lines), line + 1)])
         return {
             # The same call keeps its name when only the evidence for it differs.
@@ -475,46 +461,54 @@ class TaintEngine:
             "col": col,
             "severity": finding.spec.severity,
             "confidence": confidence,
-            "category": CATEGORY_BY_KIND[finding.spec.kind],
-            "message": message,
+            "category": problem.category,
+            "title": problem.title,
+            "message": describe_finding(
+                finding.spec.kind,
+                [item.label, *other_labels],
+                sink_name,
+                trace.neutralized_but_insufficient,
+            ),
+            "impact": problem.impact,
             "snippet": snippet,
             "cwe": finding.spec.cwe,
-            "fix_hint": FIX_HINT_BY_KIND[finding.spec.kind],
+            "fix_hint": problem.fix,
             "source": {"kind": item.label, "line": item.origin.line},
             "sink": {
                 "kind": sink_name,
                 "line": (finding.trace_sink_line if finding.trace_sink_line is not None else line),
             },
-            "trace": serialized_trace,
+            "trace": self._serialize(trace, finding.spec.kind, lines),
             "engine": "taint-v2",
             "taint_mode": self.taint_mode,
         }
 
     @staticmethod
-    def _trace_step(step: TraceStep, lines: List[str]) -> dict:
-        descriptions = {
-            "source": step.note,
-            "sink": step.note,
-            "sanitizer": f"Sanitizer: {step.note}",
-            "summary": f"Summary: {step.note}",
-            "propagation": (
-                step.note
-                if step.note.startswith("…")
-                else f"Propagated via {step.note} to {step.var}"
-            ),
-        }
-        serialized = {
-            "kind": step.kind,
-            "description": descriptions[step.kind],
-            "line": step.line,
-            "variable": step.var,
-            "col": step.col,
-            "note": step.note,
-        }
-        if step.kind == "source":
-            serialized["origin"] = step.var
-        elif step.var:
-            serialized["name"] = step.var
-        if 1 <= step.line <= len(lines):
-            serialized["snippet"] = lines[step.line - 1].strip()
-        return serialized
+    def _serialize(trace: TaintTrace, sink_kind: str, lines: List[str]) -> List[dict]:
+        """Convert a trace to plain dicts with a description and the code of every step."""
+        steps = []
+        for step in trace.steps:
+            if step.kind == "source":
+                description = describe_source(step.var)
+            elif step.kind == "sink":
+                description = describe_sink(sink_kind, step.var)
+            else:
+                description = describe_step(
+                    step.kind, step.note, step.var, sink_kind, trace.neutralized_but_insufficient
+                )
+            serialized = {
+                "kind": step.kind,
+                "description": description,
+                "line": step.line,
+                "variable": step.var,
+                "col": step.col,
+                "note": step.note,
+            }
+            if step.kind == "source":
+                serialized["origin"] = step.var
+            elif step.var:
+                serialized["name"] = step.var
+            if 1 <= step.line <= len(lines):
+                serialized["snippet"] = lines[step.line - 1].strip()
+            steps.append(serialized)
+        return steps

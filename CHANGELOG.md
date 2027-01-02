@@ -47,12 +47,30 @@ Settings and exit codes:
 - All engines and the file count now use the same list of files. Virtual environments are recognized by any name, and folders called `env`, `bin`, `obj`, `target`, and `vendor` are scanned and counted unless they are ignored.
 - Files that are too large or cannot be parsed are counted as "Not analyzed", and listed by `--verbose` and in JSON.
 - Files with a byte order mark or a declared encoding are no longer skipped.
-- The summary shows the severity of hidden findings, and `--fail-on` warns when it did not count some of them.
+- The summary shows the severity of less certain findings that were left out, and `--fail-on` warns when it did not count some of them.
 - `--limit` applies to traces and fix recommendations too, and must be at least 1.
 - `--verbose` shows the engine and settings, also for the legacy engine.
 
+Security score:
+
+- The score is calculated in a new way, so it cannot be compared with scores from older versions, and limits such as `--min-score 85` may need a new value. Before, every finding took away a fixed number of points, and a few of them were enough for a score of 0.
+- Now each finding adds risk points: 27 for CRITICAL, 9 for HIGH, 3 for MEDIUM, and 1 for LOW. Medium confidence counts two thirds, and low confidence one third. Repeats of one kind of problem count less each time.
+- The score is `100 * allowance / (allowance + risk points)`. The allowance is 36 for up to 1,000 lines, and 36 more each time the code is ten times larger. The score never reaches 0.
+- The worst problem limits the score, whatever the size of the project: CRITICAL to 64 (D), HIGH to 79 (C), and MEDIUM to 89 (B). Low-confidence findings set no limit. The grades still start at the same scores.
+- The summary shows which problems make up the risk, and the score you would reach by fixing the worst ones first. JSON reports contain this list as `score_breakdown`.
+
+Terminal output:
+
+- Findings are grouped by kind of problem. Each kind says what an attacker could do and how to fix it, once, followed by every place where it was found.
+- Traces show the code line by line from `INPUT` to `DANGER`, with a plain description of each step, instead of names from inside the engine such as `FormattedValue`.
+- The terminal shows the 10 most important findings by default instead of 50. It then says how many more there are, in total and for each kind of problem. Use `--all` for every finding, or `--limit N` to choose. The worst come first, and different kinds of the same severity take turns, so one frequent problem does not hide the others. Reports, the score, and `--fail-on` still count every finding.
+- The score and summary are shown last, so that they stay visible after a long list.
+- Internal messages such as `summary_skipped`, and Python's own warnings about scanned code, are no longer printed in the middle of a scan. The summary counts code that was too large or complex to check fully as "Partly checked". `--verbose` shows where it is, and JSON reports list it as `code_partly_analyzed`.
+- Control characters in scanned code can no longer change what the terminal shows.
+
 Reports:
 
+- Findings have a `title` and an `impact` in JSON. Messages and trace descriptions, also in SARIF, are written in plain language. SARIF rules now include the impact and the fix.
 - Findings are now named after the rule in `canop/rules/`, as in `py.system` or `py.sql.execute`. The names `CANOP-TAINT-CODE-INJECTION`, `CANOP-TAINT-COMMAND-INJECTION`, and `CANOP-TAINT-SQL-INJECTION` are gone. The same call has the same name in every engine.
 - The legacy engine no longer labels code injection as SQL injection, respects ignore comments, and reports where data comes from, including in SARIF `codeFlows`.
 - Removed the JSON fields `rules_loaded`, `category_count`, and `prescription`, which were always empty.

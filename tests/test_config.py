@@ -9,8 +9,10 @@ from click.testing import CliRunner
 from canop.cli import _DEFAULT_CANOP_YML, _DEFAULT_CANOPIGNORE, cli
 from canop.config import Config, ConfigError, load_config
 
-MEDIUM = "from flask import redirect, request\nredirect(request.args['next'])\n"  # Score 96.
-HIGH = "open(input())\n"  # Score 90.
+MEDIUM = (
+    "from flask import redirect, request\nredirect(request.args['next'])\n"  # Score 89, grade B.
+)
+HIGH = "open(input())\n"  # Score 79, grade C.
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -65,21 +67,22 @@ class LimitTests(unittest.TestCase):
             (HIGH, "fail_on: [HIGH]\n", (), 1),
             (HIGH, "fail_on: [CRITICAL]\n", (), 0),
             (MEDIUM, "fail_on: [CRITICAL, HIGH]\n", (), 0),
-            (HIGH, "min_grade: A+\n", (), 1),
-            (HIGH, "min_grade: A\n", (), 0),
+            (HIGH, "min_grade: B\n", (), 1),
+            (HIGH, "min_grade: C\n", (), 0),
+            (MEDIUM, "min_grade: B\n", (), 0),
             (HIGH * 2, "max_findings: 1\n", (), 1),
             (HIGH * 2, "max_findings: 2\n", (), 0),
             (HIGH * 2, "max_findings: 0\n", (), 0),
             # Options replace the matching setting.
             (HIGH, "fail_on: [HIGH]\n", ("--fail-on", "critical"), 0),
-            (HIGH, "min_grade: A+\n", ("--min-score", "90"), 0),
-            (HIGH, "min_grade: F\n", ("--min-score", "91"), 1),
+            (HIGH, "min_grade: A+\n", ("--min-score", "79"), 0),
+            (HIGH, "min_grade: F\n", ("--min-score", "80"), 1),
             (HIGH, "min_grade: A+\n", ("--fail-on", "CRITICAL"), 1),
         ):
             with self.subTest(source=source, config=config, options=options):
                 code, output = self.scan(source, config, *options)
                 self.assertEqual(code, expected, output)
-                self.assertEqual("CI FAILED" in output, expected == 1)
+                self.assertEqual("Limit failed" in output, expected == 1)
 
     def test_invalid_settings_stop_the_scan(self):
         code, output = self.scan(HIGH, "min_grade: Z\n")
@@ -90,8 +93,8 @@ class LimitTests(unittest.TestCase):
     def test_hidden_findings_do_not_pass_silently(self):
         code, output = self.scan(HIGH, "fail_on: [HIGH]\n", name="tests/test_app.py")
         self.assertEqual(code, 0, output)
-        self.assertIn("1 below medium confidence: 1 HIGH", output)
-        self.assertIn("1 hidden finding at HIGH or above not counted", output)
+        self.assertIn("Left out : 1 less certain finding (1 high).", output)
+        self.assertIn("1 less certain finding at HIGH or above not counted", output)
 
         arguments = ("--min-confidence", "low")
         code, output = self.scan(HIGH, "fail_on: [HIGH]\n", *arguments, name="tests/test_app.py")
