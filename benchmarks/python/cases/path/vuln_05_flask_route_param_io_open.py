@@ -1,4 +1,5 @@
-# expect: py.io.open@7
+# expect: py.io.open@8
+# scope: intra
 import io
 from flask import Flask
 app = Flask(__name__)

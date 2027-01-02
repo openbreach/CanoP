@@ -19,6 +19,7 @@ from .calls import (
     substitute,
 )
 from .cfg import CFG, CFGBuilder, Edge
+from .external import ProjectFile
 from .guards import refine_edge
 from .lattice import CLEAN, Env, Hop, Item, Origin, Taint, is_hit, join, join_env, neutralize
 from .python_models import ImportMap, init_handler_env
@@ -265,11 +266,12 @@ class SummaryIndex:
         specs: TaintSpecs,
         import_map: Optional[ImportMap],
         taint_mode: str,
+        project: Optional[ProjectFile] = None,
     ) -> None:
         self.module = module
         self.table = SymbolTable(module)
         self.functions = self.table.functions
-        self.resolver = CallResolver(self.table)
+        self.resolver = CallResolver(self.table, project)
         self.summaries: Dict[str, FuncSummary] = {}
         self.base_context = TransferContext.from_module(
             module, specs=specs, import_map=import_map, taint_mode=taint_mode
@@ -416,9 +418,15 @@ class SummaryIndex:
             for key, value in self.resolver.state(function.owner).items():
                 if not key.startswith(REFERENCE_PREFIX):
                     env[f"{function.receiver}.{key}"] = value
-        for name, taint in init_handler_env(function.node, self.module).items():
+        for name, taint in self._handler_env(function).items():
             env[name] = join(env.get(name, CLEAN), taint)
         return join_env(env, self._default_env(function))
+
+    def _handler_env(self, function: Function) -> Env:
+        """Return request data passed to a handler. The framework provides ``self``."""
+        env = init_handler_env(function.node, self.module)
+        env.pop(function.receiver, None)
+        return env
 
     def _default_env(self, function: Function) -> Env:
         arguments = function.node.args
@@ -569,7 +577,7 @@ class SummaryIndex:
             kind, _, name = slot.partition(":")
             path = f"{function.receiver}.{name}" if kind == "self" else name
             env[path] = _symbolic(index, line)
-        for name, taint in init_handler_env(function.node, self.module).items():
+        for name, taint in self._handler_env(function).items():
             env[name] = join(env.get(name, CLEAN), taint)
         prepared = _Prepared(context, CFGBuilder().build(function.node), env)
         self._prepared[function.qualname] = prepared
@@ -677,9 +685,13 @@ def build_function_summaries(
     specs: TaintSpecs,
     import_map: Optional[ImportMap] = None,
     taint_mode: str = "balanced",
+    project: Optional[ProjectFile] = None,
 ) -> SummaryIndex:
-    """Build bounded, deterministic summaries for all local functions."""
-    return SummaryIndex(module, specs, import_map, taint_mode).build()
+    """Build bounded, deterministic summaries for all local functions.
+
+    Without ``project``, calls into other files are treated like unknown library calls.
+    """
+    return SummaryIndex(module, specs, import_map, taint_mode, project).build()
 
 
 def _solve(cfg: CFG, context: TransferContext, initial: Env, seconds: float) -> Dict[int, Env]:

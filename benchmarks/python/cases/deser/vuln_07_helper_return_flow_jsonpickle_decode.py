@@ -1,4 +1,5 @@
-# expect: py.jsonpickle@8
+# expect: py.jsonpickle@9
+# scope: inter-function
 import jsonpickle
 def read_user_value():
     return input()

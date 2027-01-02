@@ -1,4 +1,5 @@
-# expect: CANOP-TAINT-COMMAND-INJECTION@8
+# expect: CANOP-TAINT-COMMAND-INJECTION@9
+# scope: inter-function
 import os
 def read_user_value():
     return input()

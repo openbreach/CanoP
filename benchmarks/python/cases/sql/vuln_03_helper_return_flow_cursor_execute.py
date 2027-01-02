@@ -1,4 +1,5 @@
-# expect: CANOP-TAINT-SQL-INJECTION@8
+# expect: CANOP-TAINT-SQL-INJECTION@9
+# scope: inter-function
 import sqlite3
 def read_user_value():
     return input()

@@ -24,9 +24,11 @@ from typing import (
     Tuple,
 )
 
+from .external import ProjectFile
 from .lattice import CLEAN, Env, Hop, Item, Origin, Taint, extend_trace, join, neutralize
 from .symbols import Function, SymbolTable
 from .transfer import (
+    _TEXT_METHODS,
     MUTATION_PREFIX,
     TransferContext,
     _access_path,
@@ -136,8 +138,9 @@ def substitute(taint: Taint, mapped: Mapping[int, Taint]) -> Taint:
 class CallResolver:
     """Resolve calls against one module's functions, classes, and shared state."""
 
-    def __init__(self, table: SymbolTable) -> None:
+    def __init__(self, table: SymbolTable, project: Optional[ProjectFile] = None) -> None:
         self.table = table
+        self.project = project
         self.summaries: Dict[str, "FuncSummary"] = {}
         self.globals: Env = {}
         self.class_state: Dict[str, Env] = {}
@@ -328,10 +331,10 @@ class CallResolver:
         return result
 
     def applied(self, call: ast.Call, env: Env, ctx: TransferContext) -> List[Applied]:
-        """Map a call's inputs to every in-file function it may run."""
+        """Map a call's inputs to every function it may run."""
         targets = self.targets(call, env, ctx)
         if not targets:
-            return []
+            return self._applied_external(call, env, ctx)
         for target in targets:
             self._depend(target.qualname, ctx)
         self._bind_temporary(call, targets, env, ctx)
@@ -351,6 +354,68 @@ class CallResolver:
                         mapped[index] = self._slot_taint(slot, target, env, ctx)
             result.append(Applied(target, summary, mapped))
         return result
+
+    def _applied_external(self, call: ast.Call, env: Env, ctx: TransferContext) -> List[Applied]:
+        callee = self.project_callee(call, ctx)
+        if not callee or self.project is None:
+            return []
+        summary = self.project.summary(callee, getattr(call, "lineno", 0))
+        if summary is None:
+            return []
+        skip = 1 if self._inherited_name(call, ctx) else 0
+        mapped = map_summary_arguments(call, summary, env, ctx, skip)
+        return [Applied(Target(summary.qualname, skip=skip), summary, mapped)]
+
+    def project_callee(self, call: ast.Call, ctx: TransferContext) -> str:
+        """Return the name of the called function if another project file defines it."""
+        if self.project is None:
+            return ""
+        inherited = self._inherited_name(call, ctx)
+        if inherited:
+            return inherited
+        dotted = _node_name(call.func)
+        root, _, member = dotted.partition(".")
+        if not dotted or root in ctx.params | ctx.shadowed_names or root not in ctx.aliases:
+            return ""
+        if member in _TEXT_METHODS:
+            return ""  # Probably an imported constant, as in ``QUERY.format(name)``.
+        return self.project.callee(ctx.resolve(dotted))
+
+    def _inherited_name(self, call: ast.Call, ctx: TransferContext) -> str:
+        """Resolve ``self.method()`` when a base class in another file defines it.
+
+        This includes ``super().method()``, and ``self.service.method()`` if the base
+        class provides ``service``.
+        """
+        function = self.table.functions.get(ctx.scope_name)
+        if self.project is None or function is None or not function.receiver:
+            return ""
+        if not isinstance(call.func, ast.Attribute):
+            return ""
+        receiver, member = call.func.value, call.func.attr
+        through_super = (
+            isinstance(receiver, ast.Call)
+            and isinstance(receiver.func, ast.Name)
+            and receiver.func.id == "super"
+        )
+        if through_super:
+            if self.table.method(function.owner, member, skip_first=True):
+                return ""
+        else:
+            root, _, name = _node_name(call.func).partition(".")
+            if root != function.receiver or name.count(".") > 1:
+                return ""
+            if name.partition(".")[0] in self.table.members(function.owner):
+                return ""
+            member = name
+        for name in self.table.mro(function.owner):
+            for base in self.table.classes[name].node.bases:
+                dotted = _node_name(base)
+                if dotted.partition(".")[0] in ctx.aliases:
+                    callee = self.project.callee(f"{ctx.resolve(dotted)}.{member}")
+                    if callee:
+                        return callee
+        return ""
 
     def _pass_references(
         self,

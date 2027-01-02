@@ -88,6 +88,8 @@ _OTHER_EXECUTORS = frozenset(
     {"client", "command", "executor", "gql", "graphql", "http", "job", "runner", "service", "task"}
 )
 _PATH_CONSTRUCTORS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath"})
+# Parts of a ``pathlib`` path that contain no folders.
+_PATH_NAMES = frozenset({"name", "stem", "suffix"})
 _PATH_RESOLVERS = frozenset({"os.path.abspath", "os.path.normpath", "os.path.realpath"})
 # Calls that return their input as text without escaping it.
 _TEXT_FUNCTIONS = frozenset(
@@ -129,6 +131,8 @@ class CallModel(Protocol):
     ) -> Sequence[AppliedCall]: ...
 
     def callbacks(self, call: ast.Call, env: Env, ctx: "TransferContext") -> Sequence[ast.Call]: ...
+
+    def project_callee(self, call: ast.Call, ctx: "TransferContext") -> str: ...
 
     def attribute(self, node: ast.Attribute, env: Env, ctx: "TransferContext") -> Taint: ...
 
@@ -202,7 +206,7 @@ class TransferContext:
             local_assigned_names = _assigned_names(scope)
             local_names = _assigned_names(scope, include_imports=True) - outer_names
             scoped_imports = local_imports(scope)
-            if scoped_imports.imports:
+            if scoped_imports.aliases:
                 import_map = ImportMap(
                     {**import_map.aliases, **scoped_imports.aliases},
                     import_map.imports | scoped_imports.imports,
@@ -801,6 +805,8 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             result = _read_path(path, env) if path is not None else eval_expr(expr.value, env, ctx)
             if ctx.calls is not None:
                 result = join(result, ctx.calls.attribute(expr, env, ctx))
+            if expr.attr in _PATH_NAMES:
+                result = _file_name(result)
         return _record_hop(result, expr, _expr_label(expr), "propagation")
     if isinstance(expr, ast.Call):
         if ctx.calls is not None:
@@ -838,6 +844,10 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
             ):
                 return CLEAN
 
+            if ctx.calls is not None and ctx.calls.project_callee(expr, ctx):
+                _argument_taint(expr, env, ctx)
+                return CLEAN
+
             result = CLEAN
             if isinstance(expr.func, ast.Attribute):
                 result = join(result, eval_expr(expr.func.value, env, ctx))
@@ -849,6 +859,9 @@ def eval_expr(expr: ast.AST, env: Env, ctx: TransferContext) -> Taint:
                 result = neutralize(result, "xpath")
             return _record_hop(result, expr, dotted, "call propagation")
 
+        if ctx.calls is not None and ctx.calls.project_callee(expr, ctx):
+            _argument_taint(expr, env, ctx)
+            return CLEAN
         result = CLEAN
         if isinstance(expr.func, ast.Attribute):
             result = eval_expr(expr.func.value, env, ctx)
@@ -979,6 +992,13 @@ def _call_facts(result: Taint, canonical: str, method: Optional[str]) -> Taint:
     if canonical in _TEXT_FUNCTIONS or (method in _TEXT_METHODS and not _is_module(canonical)):
         return result
     return neutralize(result, OPAQUE)
+
+
+def _file_name(taint: Taint) -> Taint:
+    """Mark the name of a path object as free of folders."""
+    paths = frozenset(item for item in taint if PATH_OBJECT in item.neutralized)
+    names = without_facts(neutralize(paths, "path"), {PATH_OBJECT, RESOLVED})
+    return (taint - paths) | names
 
 
 def _has_fact(taint: Taint, fact: str) -> bool:

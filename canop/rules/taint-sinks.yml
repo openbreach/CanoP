@@ -1,131 +1,131 @@
 sinks:
-  - {id: py.eval, name: eval, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}
-  - {id: py.exec, name: exec, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}
-  - {id: py.compile, name: compile, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}
-  - {id: py.system, name: os.system, arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [os]}
-  - {id: py.popen, name: os.popen, arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [os]}
-  - {id: py.subprocess.run, name: "*.run", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
-  - {id: py.subprocess.call, name: "*.call", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
-  - {id: py.subprocess.check_call, name: "*.check_call", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
-  - {id: py.subprocess.check_output, name: "*.check_output", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
-  - {id: py.subprocess.popen, name: "*.Popen", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
-  - {id: py.sql.execute, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg, psycopg2, pymysql, MySQLdb, mysql.connector, mariadb, pyodbc, pymssql, oracledb, cx_Oracle, duckdb, aiosqlite, aiomysql, asyncpg, sqlalchemy, flask_sqlalchemy, django.db]}
-  - {id: py.sql.executemany, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg, psycopg2, pymysql, MySQLdb, mysql.connector, mariadb, pyodbc, pymssql, oracledb, cx_Oracle, duckdb, aiosqlite, aiomysql, asyncpg, sqlalchemy, flask_sqlalchemy, django.db]}
-  - {id: py.sql.executescript, name: "*.executescript", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, aiosqlite]}
-  - {id: py.asyncpg.fetch, name: "*.fetch", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [asyncpg]}
-  - {id: py.asyncpg.fetchrow, name: "*.fetchrow", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [asyncpg]}
-  - {id: py.asyncpg.fetchval, name: "*.fetchval", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [asyncpg]}
-  - {id: py.pandas.read_sql, name: pandas.read_sql, arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [pandas], keyword: sql}
-  - {id: py.pandas.read_sql_query, name: pandas.read_sql_query, arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [pandas], keyword: sql}
-  - {id: django.raw_sql, name: django.db.models.expressions.RawSQL, arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [django.db.models.expressions], keyword: sql}
-  - {id: django.raw, name: "*.raw", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
+  - {id: py.eval, engine: taint, name: eval, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}
+  - {id: py.exec, engine: taint, name: exec, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}
+  - {id: py.compile, engine: taint, name: compile, arg: 0, kind: code, severity: CRITICAL, cwe: CWE-95}
+  - {id: py.system, engine: taint, name: os.system, arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [os]}
+  - {id: py.popen, engine: taint, name: os.popen, arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [os]}
+  - {id: py.subprocess.run, engine: taint, name: "*.run", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.subprocess.call, engine: taint, name: "*.call", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.subprocess.check_call, engine: taint, name: "*.check_call", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.subprocess.check_output, engine: taint, name: "*.check_output", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.subprocess.popen, engine: taint, name: "*.Popen", arg: 0, kind: cmd, severity: CRITICAL, cwe: CWE-78, requires_import: [subprocess], condition: shell_or_string}
+  - {id: py.sql.execute, engine: taint, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg, psycopg2, pymysql, MySQLdb, mysql.connector, mariadb, pyodbc, pymssql, oracledb, cx_Oracle, duckdb, aiosqlite, aiomysql, asyncpg, sqlalchemy, flask_sqlalchemy, django.db]}
+  - {id: py.sql.executemany, engine: taint, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, psycopg, psycopg2, pymysql, MySQLdb, mysql.connector, mariadb, pyodbc, pymssql, oracledb, cx_Oracle, duckdb, aiosqlite, aiomysql, asyncpg, sqlalchemy, flask_sqlalchemy, django.db]}
+  - {id: py.sql.executescript, engine: taint, name: "*.executescript", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [sqlite3, aiosqlite]}
+  - {id: py.asyncpg.fetch, engine: taint, name: "*.fetch", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [asyncpg]}
+  - {id: py.asyncpg.fetchrow, engine: taint, name: "*.fetchrow", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [asyncpg]}
+  - {id: py.asyncpg.fetchval, engine: taint, name: "*.fetchval", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [asyncpg]}
+  - {id: py.pandas.read_sql, engine: taint, name: pandas.read_sql, arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [pandas], keyword: sql}
+  - {id: py.pandas.read_sql_query, engine: taint, name: pandas.read_sql_query, arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [pandas], keyword: sql}
+  - {id: django.raw_sql, engine: taint, name: django.db.models.expressions.RawSQL, arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, requires_import: [django.db.models.expressions], keyword: sql}
+  - {id: django.raw, engine: taint, name: "*.raw", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
   # Used when the file imports no known database library, e.g. a cursor passed in from another module.
-  - {id: py.sql.execute.inferred, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
-  - {id: py.sql.executemany.inferred, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
-  - {id: py.open, name: open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22}
-  - {id: py.builtins.open, name: builtins.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [builtins]}
-  - {id: py.io.open, name: io.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [io]}
-  - {id: flask.send_file, name: flask.send_file, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [flask]}
-  - {id: flask.send_from_directory, name: flask.send_from_directory, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [flask]}
-  - {id: werkzeug.send_file, name: werkzeug.utils.send_file, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [werkzeug.utils]}
-  - {id: werkzeug.send_from_directory, name: werkzeug.utils.send_from_directory, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [werkzeug.utils]}
-  - {id: py.shutil.copy, name: shutil.copy, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.shutil.copy2, name: shutil.copy2, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.shutil.copyfile, name: shutil.copyfile, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.shutil.copytree, name: shutil.copytree, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.shutil.copymode, name: shutil.copymode, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.shutil.copystat, name: shutil.copystat, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.shutil.move, name: shutil.move, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.shutil.rmtree, name: shutil.rmtree, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.shutil.make_archive, name: shutil.make_archive, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.shutil.unpack_archive, name: shutil.unpack_archive, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
-  - {id: py.codecs.open, name: codecs.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [codecs]}
-  - {id: py.os.open, name: os.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.remove, name: os.remove, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.unlink, name: os.unlink, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.mkdir, name: os.mkdir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.makedirs, name: os.makedirs, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.rmdir, name: os.rmdir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.removedirs, name: os.removedirs, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.listdir, name: os.listdir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.scandir, name: os.scandir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.rename, name: os.rename, arg: any, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.replace, name: os.replace, arg: any, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.path.exists, name: os.path.exists, arg: 0, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.path.isfile, name: os.path.isfile, arg: 0, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [os]}
-  - {id: py.os.path.isdir, name: os.path.isdir, arg: 0, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [os]}
+  - {id: py.sql.execute.inferred, engine: taint, name: "*.execute", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
+  - {id: py.sql.executemany.inferred, engine: taint, name: "*.executemany", arg: 0, kind: sql, severity: HIGH, cwe: CWE-89, condition: sql_evidence, confidence: MEDIUM}
+  - {id: py.open, engine: taint, name: open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22}
+  - {id: py.builtins.open, engine: taint, name: builtins.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [builtins]}
+  - {id: py.io.open, engine: taint, name: io.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [io]}
+  - {id: flask.send_file, engine: taint, name: flask.send_file, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [flask]}
+  - {id: flask.send_from_directory, engine: taint, name: flask.send_from_directory, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [flask]}
+  - {id: werkzeug.send_file, engine: taint, name: werkzeug.utils.send_file, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [werkzeug.utils]}
+  - {id: werkzeug.send_from_directory, engine: taint, name: werkzeug.utils.send_from_directory, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [werkzeug.utils]}
+  - {id: py.shutil.copy, engine: taint, name: shutil.copy, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copy2, engine: taint, name: shutil.copy2, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copyfile, engine: taint, name: shutil.copyfile, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copytree, engine: taint, name: shutil.copytree, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copymode, engine: taint, name: shutil.copymode, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.copystat, engine: taint, name: shutil.copystat, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.move, engine: taint, name: shutil.move, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.rmtree, engine: taint, name: shutil.rmtree, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.make_archive, engine: taint, name: shutil.make_archive, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.shutil.unpack_archive, engine: taint, name: shutil.unpack_archive, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [shutil]}
+  - {id: py.codecs.open, engine: taint, name: codecs.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [codecs]}
+  - {id: py.os.open, engine: taint, name: os.open, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.remove, engine: taint, name: os.remove, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.unlink, engine: taint, name: os.unlink, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.mkdir, engine: taint, name: os.mkdir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.makedirs, engine: taint, name: os.makedirs, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.rmdir, engine: taint, name: os.rmdir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.removedirs, engine: taint, name: os.removedirs, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.listdir, engine: taint, name: os.listdir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.scandir, engine: taint, name: os.scandir, arg: 0, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.rename, engine: taint, name: os.rename, arg: any, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.replace, engine: taint, name: os.replace, arg: any, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.path.exists, engine: taint, name: os.path.exists, arg: 0, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.path.isfile, engine: taint, name: os.path.isfile, arg: 0, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [os]}
+  - {id: py.os.path.isdir, engine: taint, name: os.path.isdir, arg: 0, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [os]}
   # Methods of pathlib.Path objects, where the path is the object itself.
-  - {id: py.pathlib.open, name: "*.open", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.read_text, name: "*.read_text", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.read_bytes, name: "*.read_bytes", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.write_text, name: "*.write_text", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.write_bytes, name: "*.write_bytes", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.unlink, name: "*.unlink", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.mkdir, name: "*.mkdir", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.rmdir, name: "*.rmdir", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.iterdir, name: "*.iterdir", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.exists, name: "*.exists", arg: receiver, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.is_file, name: "*.is_file", arg: receiver, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.pathlib.is_dir, name: "*.is_dir", arg: receiver, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [pathlib]}
-  - {id: py.requests.get, name: "*.get", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
-  - {id: py.requests.post, name: "*.post", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
-  - {id: py.requests.put, name: "*.put", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
-  - {id: py.requests.patch, name: "*.patch", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
-  - {id: py.requests.delete, name: "*.delete", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
-  - {id: py.requests.head, name: "*.head", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
-  - {id: py.requests.options, name: "*.options", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
-  - {id: py.requests.request, name: "*.request", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
-  - {id: py.httpx.get, name: "*.get", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
-  - {id: py.httpx.post, name: "*.post", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
-  - {id: py.httpx.put, name: "*.put", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
-  - {id: py.httpx.patch, name: "*.patch", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
-  - {id: py.httpx.delete, name: "*.delete", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
-  - {id: py.httpx.head, name: "*.head", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
-  - {id: py.httpx.options, name: "*.options", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
-  - {id: py.httpx.request, name: "*.request", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
-  - {id: py.urlopen, name: urllib.request.urlopen, arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [urllib.request]}
-  - {id: flask.render_template_string, name: flask.render_template_string, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask]}
+  - {id: py.pathlib.open, engine: taint, name: "*.open", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.read_text, engine: taint, name: "*.read_text", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.read_bytes, engine: taint, name: "*.read_bytes", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.write_text, engine: taint, name: "*.write_text", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.write_bytes, engine: taint, name: "*.write_bytes", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.unlink, engine: taint, name: "*.unlink", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.mkdir, engine: taint, name: "*.mkdir", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.rmdir, engine: taint, name: "*.rmdir", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.iterdir, engine: taint, name: "*.iterdir", arg: receiver, kind: path, severity: HIGH, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.exists, engine: taint, name: "*.exists", arg: receiver, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.is_file, engine: taint, name: "*.is_file", arg: receiver, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.pathlib.is_dir, engine: taint, name: "*.is_dir", arg: receiver, kind: path, severity: MEDIUM, cwe: CWE-22, requires_import: [pathlib]}
+  - {id: py.requests.get, engine: taint, name: "*.get", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.post, engine: taint, name: "*.post", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.put, engine: taint, name: "*.put", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.patch, engine: taint, name: "*.patch", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.delete, engine: taint, name: "*.delete", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.head, engine: taint, name: "*.head", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.options, engine: taint, name: "*.options", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.requests.request, engine: taint, name: "*.request", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [requests]}
+  - {id: py.httpx.get, engine: taint, name: "*.get", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.post, engine: taint, name: "*.post", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.put, engine: taint, name: "*.put", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.patch, engine: taint, name: "*.patch", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.delete, engine: taint, name: "*.delete", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.head, engine: taint, name: "*.head", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.options, engine: taint, name: "*.options", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.httpx.request, engine: taint, name: "*.request", arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [httpx]}
+  - {id: py.urlopen, engine: taint, name: urllib.request.urlopen, arg: 0, kind: ssrf, severity: HIGH, cwe: CWE-918, requires_import: [urllib.request]}
+  - {id: flask.render_template_string, engine: taint, name: flask.render_template_string, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask]}
   # Text sent to the browser as HTML. "return" matches the return value of a Flask view.
-  - {id: flask.html_return, name: return, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask], condition: html_response, confidence: MEDIUM}
-  - {id: flask.make_response, name: flask.make_response, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask], condition: html_response, confidence: MEDIUM}
-  - {id: flask.response, name: flask.Response, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask], condition: html_response, confidence: MEDIUM, keyword: response}
-  - {id: django.http_response, name: django.http.HttpResponse, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [django.http], condition: html_response, confidence: MEDIUM, keyword: content}
-  - {id: fastapi.html_response, name: fastapi.responses.HTMLResponse, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [fastapi.responses], condition: html_response, confidence: MEDIUM, keyword: content}
-  - {id: starlette.html_response, name: starlette.responses.HTMLResponse, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [starlette.responses], condition: html_response, confidence: MEDIUM, keyword: content}
-  - {id: markupsafe.markup, name: markupsafe.Markup, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [markupsafe]}
-  - {id: django.mark_safe, name: django.utils.safestring.mark_safe, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [django.utils.safestring]}
-  - {id: py.pickle, name: pickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
-  - {id: py.pickle.load, name: pickle.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
-  - {id: py.pickle.unpickler, name: pickle.Unpickler, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
-  - {id: py.c_pickle, name: _pickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [_pickle]}
-  - {id: py.c_pickle.load, name: _pickle.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [_pickle]}
-  - {id: py.cloudpickle, name: cloudpickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [cloudpickle]}
-  - {id: py.cloudpickle.load, name: cloudpickle.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [cloudpickle]}
-  - {id: py.dill, name: dill.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [dill]}
-  - {id: py.dill.load, name: dill.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [dill]}
-  - {id: py.joblib.load, name: joblib.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [joblib]}
-  - {id: py.pandas.read_pickle, name: pandas.read_pickle, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pandas]}
-  - {id: py.numpy.load, name: numpy.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [numpy], condition: allow_pickle}
-  - {id: py.torch.load, name: torch.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [torch], condition: full_load}
-  - {id: py.marshal.load, name: marshal.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [marshal]}
-  - {id: py.jsonpickle.loads, name: jsonpickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [jsonpickle]}
-  - {id: py.yaml.load_all, name: yaml.load_all, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml], condition: unsafe_loader}
-  - {id: py.yaml.unsafe_load, name: yaml.unsafe_load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml]}
-  - {id: py.yaml.unsafe_load_all, name: yaml.unsafe_load_all, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml]}
-  - {id: py.marshal, name: marshal.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [marshal]}
-  - {id: py.yaml.load, name: yaml.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml], condition: unsafe_loader}
-  - {id: py.jsonpickle, name: jsonpickle.decode, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [jsonpickle]}
-  - {id: flask.redirect, name: flask.redirect, arg: 0, kind: redirect, severity: MEDIUM, cwe: CWE-601, requires_import: [flask]}
-  - {id: django.redirect, name: django.shortcuts.redirect, arg: 0, kind: redirect, severity: MEDIUM, cwe: CWE-601, requires_import: [django.shortcuts]}
-  - {id: lxml.xpath, name: "*.xpath", arg: 0, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [lxml]}
-  - {id: lxml.xpath.compile, name: lxml.etree.XPath, arg: 0, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [lxml]}
-  - {id: lxml.etxpath.compile, name: lxml.etree.ETXPath, arg: 0, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [lxml]}
-  - {id: elementpath.select, name: elementpath.select, arg: 1, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [elementpath]}
-  - {id: elementpath.iter_select, name: elementpath.iter_select, arg: 1, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [elementpath]}
-  - {id: ldap3.search, name: "*.search", arg: 1, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap3], condition: object_method, keyword: search_filter}
-  - {id: ldap.search_s, name: "*.search_s", arg: 2, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap], keyword: filterstr}
-  - {id: ldap.search_ext, name: "*.search_ext", arg: 2, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap], keyword: filterstr}
-  - {id: ldap.search_ext_s, name: "*.search_ext_s", arg: 2, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap], keyword: filterstr}
-  - {id: jinja2.template, name: jinja2.Template, arg: 0, kind: template, severity: CRITICAL, cwe: CWE-1336, requires_import: [jinja2]}
-  - {id: jinja2.from_string, name: "*.from_string", arg: 0, kind: template, severity: CRITICAL, cwe: CWE-1336, requires_import: [jinja2]}
-  - {id: mako.template, name: mako.template.Template, arg: 0, kind: template, severity: CRITICAL, cwe: CWE-1336, requires_import: [mako.template]}
+  - {id: flask.html_return, engine: taint, name: return, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask], condition: html_response, confidence: MEDIUM}
+  - {id: flask.make_response, engine: taint, name: flask.make_response, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask], condition: html_response, confidence: MEDIUM}
+  - {id: flask.response, engine: taint, name: flask.Response, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [flask], condition: html_response, confidence: MEDIUM, keyword: response}
+  - {id: django.http_response, engine: taint, name: django.http.HttpResponse, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [django.http], condition: html_response, confidence: MEDIUM, keyword: content}
+  - {id: fastapi.html_response, engine: taint, name: fastapi.responses.HTMLResponse, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [fastapi.responses], condition: html_response, confidence: MEDIUM, keyword: content}
+  - {id: starlette.html_response, engine: taint, name: starlette.responses.HTMLResponse, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [starlette.responses], condition: html_response, confidence: MEDIUM, keyword: content}
+  - {id: markupsafe.markup, engine: taint, name: markupsafe.Markup, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [markupsafe]}
+  - {id: django.mark_safe, engine: taint, name: django.utils.safestring.mark_safe, arg: 0, kind: xss, severity: HIGH, cwe: CWE-79, requires_import: [django.utils.safestring]}
+  - {id: py.pickle, engine: taint, name: pickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
+  - {id: py.pickle.load, engine: taint, name: pickle.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
+  - {id: py.pickle.unpickler, engine: taint, name: pickle.Unpickler, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pickle]}
+  - {id: py.c_pickle, engine: taint, name: _pickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [_pickle]}
+  - {id: py.c_pickle.load, engine: taint, name: _pickle.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [_pickle]}
+  - {id: py.cloudpickle, engine: taint, name: cloudpickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [cloudpickle]}
+  - {id: py.cloudpickle.load, engine: taint, name: cloudpickle.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [cloudpickle]}
+  - {id: py.dill, engine: taint, name: dill.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [dill]}
+  - {id: py.dill.load, engine: taint, name: dill.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [dill]}
+  - {id: py.joblib.load, engine: taint, name: joblib.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [joblib]}
+  - {id: py.pandas.read_pickle, engine: taint, name: pandas.read_pickle, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [pandas]}
+  - {id: py.numpy.load, engine: taint, name: numpy.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [numpy], condition: allow_pickle}
+  - {id: py.torch.load, engine: taint, name: torch.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [torch], condition: full_load}
+  - {id: py.marshal.load, engine: taint, name: marshal.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [marshal]}
+  - {id: py.jsonpickle.loads, engine: taint, name: jsonpickle.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [jsonpickle]}
+  - {id: py.yaml.load_all, engine: taint, name: yaml.load_all, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml], condition: unsafe_loader}
+  - {id: py.yaml.unsafe_load, engine: taint, name: yaml.unsafe_load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml]}
+  - {id: py.yaml.unsafe_load_all, engine: taint, name: yaml.unsafe_load_all, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml]}
+  - {id: py.marshal, engine: taint, name: marshal.loads, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [marshal]}
+  - {id: py.yaml.load, engine: taint, name: yaml.load, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [yaml], condition: unsafe_loader}
+  - {id: py.jsonpickle, engine: taint, name: jsonpickle.decode, arg: 0, kind: deser, severity: HIGH, cwe: CWE-502, requires_import: [jsonpickle]}
+  - {id: flask.redirect, engine: taint, name: flask.redirect, arg: 0, kind: redirect, severity: MEDIUM, cwe: CWE-601, requires_import: [flask]}
+  - {id: django.redirect, engine: taint, name: django.shortcuts.redirect, arg: 0, kind: redirect, severity: MEDIUM, cwe: CWE-601, requires_import: [django.shortcuts]}
+  - {id: lxml.xpath, engine: taint, name: "*.xpath", arg: 0, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [lxml]}
+  - {id: lxml.xpath.compile, engine: taint, name: lxml.etree.XPath, arg: 0, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [lxml]}
+  - {id: lxml.etxpath.compile, engine: taint, name: lxml.etree.ETXPath, arg: 0, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [lxml]}
+  - {id: elementpath.select, engine: taint, name: elementpath.select, arg: 1, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [elementpath]}
+  - {id: elementpath.iter_select, engine: taint, name: elementpath.iter_select, arg: 1, kind: xpath, severity: HIGH, cwe: CWE-643, requires_import: [elementpath]}
+  - {id: ldap3.search, engine: taint, name: "*.search", arg: 1, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap3], condition: object_method, keyword: search_filter}
+  - {id: ldap.search_s, engine: taint, name: "*.search_s", arg: 2, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap], keyword: filterstr}
+  - {id: ldap.search_ext, engine: taint, name: "*.search_ext", arg: 2, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap], keyword: filterstr}
+  - {id: ldap.search_ext_s, engine: taint, name: "*.search_ext_s", arg: 2, kind: ldap, severity: HIGH, cwe: CWE-90, requires_import: [ldap], keyword: filterstr}
+  - {id: jinja2.template, engine: taint, name: jinja2.Template, arg: 0, kind: template, severity: CRITICAL, cwe: CWE-1336, requires_import: [jinja2]}
+  - {id: jinja2.from_string, engine: taint, name: "*.from_string", arg: 0, kind: template, severity: CRITICAL, cwe: CWE-1336, requires_import: [jinja2]}
+  - {id: mako.template, engine: taint, name: mako.template.Template, arg: 0, kind: template, severity: CRITICAL, cwe: CWE-1336, requires_import: [mako.template]}

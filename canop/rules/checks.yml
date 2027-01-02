@@ -4,6 +4,7 @@
 checks:
   # Secrets
   - id: secrets.provider-key
+    engine: pattern
     category: secrets
     severity: CRITICAL
     confidence: HIGH
@@ -11,6 +12,7 @@ checks:
     message: "A live credential is stored in the code ({detail})."
     fix: "Revoke this credential, then load a new one from an environment variable or secrets manager."
   - id: secrets.private-key
+    engine: pattern
     category: secrets
     severity: CRITICAL
     confidence: HIGH
@@ -18,6 +20,7 @@ checks:
     message: "A private key is stored in the code."
     fix: "Replace this key, and keep the new one outside the repository."
   - id: secrets.connection-string
+    engine: pattern
     category: secrets
     severity: HIGH
     confidence: HIGH
@@ -25,6 +28,7 @@ checks:
     message: "A connection string contains a password."
     fix: "Change the password, and load the connection string from the environment."
   - id: secrets.hardcoded-password
+    engine: pattern
     category: secrets
     severity: HIGH
     confidence: MEDIUM
@@ -32,6 +36,7 @@ checks:
     message: "'{detail}' is set to a password written in the code."
     fix: "Load the password from an environment variable or secrets manager."
   - id: secrets.hardcoded-secret
+    engine: pattern
     category: secrets
     severity: HIGH
     confidence: MEDIUM
@@ -41,6 +46,7 @@ checks:
 
   # Cryptography
   - id: crypto.weak-hash
+    engine: pattern
     category: crypto
     severity: MEDIUM
     confidence: LOW
@@ -48,6 +54,7 @@ checks:
     message: "{detail} is a broken hash function."
     fix: "Use SHA-256 or stronger, or pass usedforsecurity=False if this is not for security."
   - id: crypto.password-hash
+    engine: pattern
     category: crypto
     severity: HIGH
     confidence: MEDIUM
@@ -55,6 +62,7 @@ checks:
     message: "{detail} is too fast to protect passwords."
     fix: "Hash passwords with Argon2, scrypt, or bcrypt."
   - id: crypto.weak-random
+    engine: pattern
     category: crypto
     severity: MEDIUM
     confidence: LOW
@@ -62,6 +70,7 @@ checks:
     message: "The random module is predictable and must not create security values."
     fix: "Use the secrets module."
   - id: crypto.weak-cipher
+    engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
@@ -89,6 +98,7 @@ checks:
       - cryptography.hazmat.primitives.ciphers.algorithms.SEED
       - cryptography.hazmat.primitives.ciphers.algorithms.TripleDES
   - id: crypto.ecb-mode
+    engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
@@ -100,6 +110,7 @@ checks:
       - Cryptodome.Cipher.AES.MODE_ECB
       - cryptography.hazmat.primitives.ciphers.modes.ECB
   - id: crypto.short-key
+    engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
@@ -107,6 +118,7 @@ checks:
     message: "A {detail}-bit key is too short."
     fix: "Use at least 2048 bits, and preferably 3072, for RSA and DSA."
   - id: crypto.weak-curve
+    engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
@@ -118,6 +130,7 @@ checks:
       - cryptography.hazmat.primitives.asymmetric.ec.SECT163K1
       - cryptography.hazmat.primitives.asymmetric.ec.SECT163R2
   - id: crypto.timing-compare
+    engine: pattern
     category: timing-attack
     severity: MEDIUM
     confidence: MEDIUM
@@ -127,6 +140,7 @@ checks:
 
   # Connections and tokens
   - id: tls.verification-disabled
+    engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
@@ -137,6 +151,7 @@ checks:
       - ssl._create_unverified_context
       - ssl.CERT_NONE
   - id: tls.old-protocol
+    engine: pattern
     category: crypto
     severity: HIGH
     confidence: HIGH
@@ -149,6 +164,7 @@ checks:
       - ssl.PROTOCOL_TLSv1
       - ssl.PROTOCOL_TLSv1_1
   - id: ssh.host-key-ignored
+    engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
@@ -161,6 +177,7 @@ checks:
       - paramiko.client.AutoAddPolicy
       - paramiko.client.WarningPolicy
   - id: jwt.verification-disabled
+    engine: pattern
     category: auth
     severity: HIGH
     confidence: HIGH
@@ -168,6 +185,7 @@ checks:
     message: "The JWT signature is not checked."
     fix: "Verify the signature and pass the expected algorithms."
   - id: net.clear-text-protocol
+    engine: pattern
     category: configuration
     severity: MEDIUM
     confidence: LOW
@@ -180,6 +198,7 @@ checks:
 
   # Settings
   - id: config.debug-enabled
+    engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
@@ -187,6 +206,7 @@ checks:
     message: "Debug mode is on, which can expose code and secrets."
     fix: "Turn debug mode off by default, and enable it from the environment."
   - id: config.allowed-hosts
+    engine: pattern
     category: configuration
     severity: MEDIUM
     confidence: MEDIUM
@@ -194,6 +214,7 @@ checks:
     message: "ALLOWED_HOSTS accepts any host name."
     fix: "List the host names that this site uses."
   - id: config.csrf-disabled
+    engine: pattern
     category: configuration
     severity: HIGH
     confidence: MEDIUM
@@ -201,6 +222,7 @@ checks:
     message: "CSRF protection is turned off."
     fix: "Keep CSRF protection on, and exempt only the views that need it."
   - id: config.insecure-cookie
+    engine: pattern
     category: configuration
     severity: MEDIUM
     confidence: MEDIUM
@@ -208,6 +230,7 @@ checks:
     message: "{detail} can be sent over an unencrypted connection."
     fix: "Set secure=True, and httponly=True if scripts do not need the cookie."
   - id: config.cors-any-origin
+    engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
@@ -215,6 +238,7 @@ checks:
     message: "Any website can make requests with a visitor's credentials."
     fix: "List the origins that need access."
   - id: config.bind-all-interfaces
+    engine: pattern
     category: configuration
     severity: LOW
     confidence: LOW
@@ -222,6 +246,7 @@ checks:
     message: "The service listens on every network interface."
     fix: "Listen on 127.0.0.1 unless the service must be reachable from outside."
   - id: config.world-writable
+    engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
@@ -229,6 +254,7 @@ checks:
     message: "Any user on this machine can change the file (mode {detail})."
     fix: "Use a mode such as 0o600 or 0o644."
   - id: config.insecure-temp-file
+    engine: pattern
     category: configuration
     severity: MEDIUM
     confidence: HIGH
@@ -240,6 +266,7 @@ checks:
       - os.tmpnam
       - tempfile.mktemp
   - id: config.autoescape-disabled
+    engine: pattern
     category: xss
     severity: HIGH
     confidence: MEDIUM
@@ -247,6 +274,7 @@ checks:
     message: "Jinja2 does not escape values in this environment."
     fix: "Pass autoescape=select_autoescape()."
   - id: config.xml-external-entities
+    engine: pattern
     category: configuration
     severity: HIGH
     confidence: HIGH
@@ -254,6 +282,7 @@ checks:
     message: "The XML parser loads external entities."
     fix: "Keep external entities off, or use defusedxml."
   - id: config.archive-extraction
+    engine: pattern
     category: path-traversal
     severity: MEDIUM
     confidence: MEDIUM

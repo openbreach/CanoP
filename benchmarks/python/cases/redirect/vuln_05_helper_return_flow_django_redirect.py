@@ -1,4 +1,5 @@
-# expect: django.redirect@8
+# expect: django.redirect@9
+# scope: inter-function
 from django.shortcuts import redirect
 def read_user_value():
     return input()

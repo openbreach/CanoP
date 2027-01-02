@@ -1,4 +1,5 @@
-# expect: CANOP-TAINT-COMMAND-INJECTION@7
+# expect: CANOP-TAINT-COMMAND-INJECTION@8
+# scope: intra
 import subprocess as process
 from fastapi import FastAPI
 app = FastAPI()

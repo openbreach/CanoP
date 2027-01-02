@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from ..checks import run_checks
+from ..dedupe import merge_findings
 from ..ignore import _has_ignore_comment, _is_ignored, _load_ignore_patterns
 from .cfg import CFGBuilder, Edge
+from .external import NoSummaries, ProjectFile, ProjectModules, SummaryProvider
 from .guards import refine_edge
 from .lattice import SQL_VALUE, Item, Origin
 from .python_models import ImportMap, detect_framework_handler, is_flask_view
@@ -162,9 +164,12 @@ _worker: Optional["TaintEngine"] = None
 _worker_messages = _MessageCollector()
 
 
-def _start_worker(taint_mode: str, checks: bool) -> None:
+def _start_worker(
+    taint_mode: str, checks: bool, provider: SummaryProvider, modules: Optional[ProjectModules]
+) -> None:
     global _worker
-    _worker = TaintEngine(taint_mode, checks=checks)
+    _worker = TaintEngine(taint_mode, checks=checks, provider=provider)
+    _worker._modules = modules
     package = logging.getLogger("canop.taint")
     package.addHandler(_worker_messages)
     package.propagate = False
@@ -180,11 +185,16 @@ def _run_worker(task: Tuple[Path, str]) -> Tuple[List[dict], int, List[str]]:
 
 class TaintEngine:
     def __init__(
-        self, taint_mode: str = "balanced", parallel: bool = False, checks: bool = False
+        self,
+        taint_mode: str = "balanced",
+        parallel: bool = False,
+        checks: bool = False,
+        provider: Optional[SummaryProvider] = None,
     ) -> None:
         """Create an engine.
 
         ``checks`` also looks for secrets, weak cryptography, and insecure settings.
+        ``provider`` describes functions in other files, which are opaque without one.
         Only use ``parallel`` from a program's main module.
         """
         if taint_mode not in {"fast", "balanced", "deep"}:
@@ -194,6 +204,8 @@ class TaintEngine:
         self.taint_mode = taint_mode
         self.parallel = parallel
         self.checks = checks
+        self.provider = provider or NoSummaries()
+        self._modules: Optional[ProjectModules] = None
         self.framework_handler_count = 0
         self.specs = (
             None
@@ -210,6 +222,7 @@ class TaintEngine:
 
         self.framework_handler_count = 0
         root = Path(root).resolve()
+        self._modules = ProjectModules(root)
         ignore_patterns = _load_ignore_patterns(root)
         changed = (
             None
@@ -255,7 +268,7 @@ class TaintEngine:
             jobs,
             mp_context=get_context("spawn"),
             initializer=_start_worker,
-            initargs=(self.taint_mode, self.checks),
+            initargs=(self.taint_mode, self.checks, self.provider, self._modules),
         ) as pool:
             for found, handlers, messages in pool.map(_run_worker, tasks):
                 findings.extend(found)
@@ -277,21 +290,17 @@ class TaintEngine:
         lines = source.splitlines()
         findings = self._taint_findings(tree, rel_path, lines) if self.specs else []
         if self.checks:
-            reported = {(finding["cwe"], finding["line"]) for finding in findings}
-            findings.extend(
-                finding
-                for finding in run_checks(source, tree, rel_path, findings)
-                if (finding["cwe"], finding["line"]) not in reported
-            )
+            findings = merge_findings(findings + run_checks(source, tree, rel_path, findings))
         return [finding for finding in findings if not _is_suppressed(finding, lines)]
 
     def _taint_findings(self, tree: ast.Module, rel_path: str, lines: List[str]) -> List[dict]:
-        assert self.specs is not None
+        assert self.specs is not None and self._modules is not None
         summaries = build_function_summaries(
             tree,
             self.specs,
             import_map=ImportMap.build(tree),
             taint_mode=self.taint_mode,
+            project=ProjectFile(rel_path, self._modules, self.provider),
         )
         findings = [
             finding

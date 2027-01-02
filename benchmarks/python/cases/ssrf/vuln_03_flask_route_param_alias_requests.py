@@ -1,4 +1,5 @@
-# expect: py.requests.get@7
+# expect: py.requests.get@8
+# scope: intra
 import requests as http_client
 from flask import Flask
 app = Flask(__name__)

@@ -6,13 +6,14 @@ from pathlib import Path
 from typing import Dict, Tuple
 
 CHECKS_FILE = Path(__file__).parents[1] / "rules" / "checks.yml"
-_FIELDS = ("id", "category", "severity", "confidence", "cwe", "message", "fix")
+_FIELDS = ("id", "engine", "category", "severity", "confidence", "cwe", "message", "fix")
 _OPTIONAL = ("calls", "references")
 
 
 @dataclass(frozen=True)
 class CheckRule:
     id: str
+    engine: str
     category: str
     severity: str
     confidence: str
@@ -34,6 +35,8 @@ def load_checks(path: Path = CHECKS_FILE) -> Dict[str, CheckRule]:
         unknown = sorted(set(entry) - {*_FIELDS, *_OPTIONAL})
         if missing or unknown:
             raise ValueError(f"{path}: entry {index} is missing {missing} or has unknown {unknown}")
+        if entry["engine"] != "pattern":
+            raise ValueError(f"{path}: 'engine' must be pattern in entry {index}")
         if entry["id"] in rules:
             raise ValueError(f"{path}: duplicate check id {entry['id']!r}")
         rules[entry["id"]] = CheckRule(

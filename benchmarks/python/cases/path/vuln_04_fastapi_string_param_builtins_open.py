@@ -1,4 +1,5 @@
-# expect: py.builtins.open@7
+# expect: py.builtins.open@8
+# scope: intra
 import builtins
 from fastapi import FastAPI
 app = FastAPI()

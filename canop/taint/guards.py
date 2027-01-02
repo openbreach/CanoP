@@ -12,6 +12,7 @@ from .transfer import (
     _is_descendant,
     _is_literal_collection,
     _path_parts,
+    eval_expr,
 )
 
 _SAFE_FULLMATCH = re.compile(r"^\^?\[[A-Za-z0-9_\\\- ]+\][+*]?\$?$")
@@ -26,12 +27,11 @@ _VALIDATED_KINDS = frozenset({"sql", "cmd", "path", "xss"})
 
 def _has_constant_collection(node: ast.AST, ctx: TransferContext) -> bool:
     if isinstance(node, ast.Name):
-        return (
-            node.id in ctx.module_constants
-            and node.id not in ctx.params
-            and node.id not in ctx.local_names
-            and node.id not in ctx.aliases
-        )
+        if node.id in ctx.params or node.id in ctx.local_names:
+            return False
+        if node.id in ctx.aliases:
+            return node.id.isupper() and node.id not in ctx.shadowed_names
+        return node.id in ctx.module_constants
     return _is_literal_collection(
         node,
         allow_frozenset=_is_builtin_name("frozenset", ctx),
@@ -209,6 +209,20 @@ def _is_allowlist(node: ast.AST, ctx: TransferContext) -> bool:
     )
 
 
+def _path_inside(node: ast.AST, ctx: TransferContext) -> Optional[ast.expr]:
+    """Return the path whose folder ``node`` is, as in ``path.resolve().parent``."""
+    if not isinstance(node, ast.Attribute) or node.attr != "parent" or "pathlib" not in ctx.imports:
+        return None
+    path = node.value
+    if (
+        isinstance(path, ast.Call)
+        and isinstance(path.func, ast.Attribute)
+        and path.func.attr in {"absolute", "resolve"}
+    ):
+        path = path.func.value
+    return path
+
+
 def _check_compare(
     node: ast.Compare, holds: bool, env: Env, ctx: TransferContext
 ) -> Optional[bool]:
@@ -231,7 +245,34 @@ def _check_compare(
         url = _parsed_url(left, ctx)
         if url is not None and isinstance(right, ast.Constant) and right.value:
             return _add_facts(url, _URL_KINDS, env) if equal else True
+        for folder, expected in ((left, right), (right, left)):
+            path = _path_inside(folder, ctx)
+            if path is not None and not eval_expr(expected, dict(env), ctx):
+                return _add_facts(path, {"path"}, env) if equal else True
     return None
+
+
+def _check_any(node: ast.Call, holds: bool, env: Env, ctx: TransferContext) -> Optional[bool]:
+    """Apply ``any(check(value, item) for item in items)``, where one check must hold."""
+    if not isinstance(node.func, ast.Name) or node.func.id != "any" or len(node.args) != 1:
+        return None
+    generator = node.args[0]
+    if not isinstance(generator, ast.GeneratorExp) or not _is_builtin_name("any", ctx):
+        return None
+    checked = dict(env)
+    if not _apply_condition(generator.elt, True, checked, ctx):
+        return None
+    bound = {
+        item.id
+        for comprehension in generator.generators
+        for item in ast.walk(comprehension.target)
+        if isinstance(item, ast.Name)
+    }
+    if holds:
+        env.update(
+            {name: taint for name, taint in checked.items() if _path_parts(name)[0] not in bound}
+        )
+    return True
 
 
 def _check_call(node: ast.Call, holds: bool, env: Env, ctx: TransferContext) -> Optional[bool]:
@@ -312,7 +353,9 @@ def _apply_condition(
             return True
 
     if isinstance(node, ast.Call):
-        checked = _check_call(node, holds, env, ctx)
+        checked = _check_any(node, holds, env, ctx)
+        if checked is None:
+            checked = _check_call(node, holds, env, ctx)
         if checked is not None:
             return checked
         if (

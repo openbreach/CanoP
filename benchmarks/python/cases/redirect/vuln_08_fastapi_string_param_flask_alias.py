@@ -1,4 +1,5 @@
-# expect: flask.redirect@7
+# expect: flask.redirect@8
+# scope: intra
 from flask import redirect as go_to
 from fastapi import FastAPI
 app = FastAPI()
